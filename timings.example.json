@@ -1,5 +1,5 @@
 {
- "about": "Seed of pi-wbpp.sh's timing model: seconds per light frame of 9 MP for each step, per master light and per run. pi-wbpp.sh starts from these values and keeps its learned model in PI_TIMINGS (default ~/.config/pyx/timings.json).",
+ "about": "Seed of pi-wbpp.sh's timing model: seconds per light frame of 9 MP for each step, per master light, per gradient correction and per run. pi-wbpp.sh starts from these values and keeps its learned model in PI_TIMINGS (default ~/.config/pyx/timings.json).",
  "reference_megapixels": 9,
  "pixinsight": null,
  "wbpp": null,
@@ -14,7 +14,11 @@
   "local_normalization": {"value": 0.73, "samples": 0},
   "integration": {"value": 0.54, "samples": 0},
   "drizzle": {"value": 0.53, "samples": 0},
+  "drizzle_1x": {"value": 0.32, "samples": 0},
+  "ln_gradient": {"value": 16, "samples": 0},
   "per_master": {"value": 15, "samples": 0},
+  "per_master_1x": {"value": 23, "samples": 0},
+  "per_master_no_drizzle": {"value": 12, "samples": 0},
   "per_run": {"value": 30, "samples": 0}
  },
  "history": []

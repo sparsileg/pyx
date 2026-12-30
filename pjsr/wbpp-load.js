@@ -1,5 +1,6 @@
 // wbpp-load.js — load a set of files into WBPP and run it. Part of pi-wbpp.sh, which puts
-// "#engine v8", "var CFG = {...};" and the #include of WBPP's BPP-Main.js above this file.
+// "#engine v8", "var CFG = {...};", the #include of WBPP's BPP-Main.js and slot1-databases.js
+// above this file.
 //
 // WBPP's automation parameters can't set cosmetic correction or drizzle per group, so this
 // replaces the few BPP functions that read the command line and lets WBPP do the rest.
@@ -34,13 +35,15 @@ FrameGroup.prototype.setDefaultCosmeticCorrectionData = function () {
    }
 };
 
-// Every light group that can drizzle: drizzle enabled with the configured settings. WBPP
+// Every light group that can drizzle: drizzle enabled with the configured settings, or off when
+// CFG.drizzle.scale is 0. WBPP
 // sets a group's drizzle data in several places, so it is set again after each of them; in
 // the window (--gui) only until the files are loaded, so that it can still be changed there.
 var forceDrizzle = true;
 function applyDrizzle(g) {
    if (!forceDrizzle || g.imageType != ImageType.Light || !g.isDrizzleAvailable()) return;
-   g.drizzleData.enabled = true;
+   g.drizzleData.enabled = CFG.drizzle.scale > 0;
+   if (!g.drizzleData.enabled) return;
    g.drizzleData.scale = CFG.drizzle.scale;
    g.drizzleData.dropShrink = CFG.drizzle.dropShrink;
    g.drizzleData.function = DrizzleIntegration.Kernel_Square;
@@ -55,6 +58,69 @@ function applyDrizzle(g) {
    };
 });
 
+// Gradient correction of the local normalization references (CFG.gradient). WBPP has one dual
+// narrowband setting for the whole run; here each group gets its own, by its filter, while WBPP
+// works on it. (In the window, --gui, ticking WBPP's own box still turns it on for the others.)
+// WBPP goes on without a correction it can't make, so what became of each group is kept.
+var DUAL_BAND = /^(duo|.*(extreme|enhance|ultimate|nbz).*|alp-?t.*)$/i;
+function isDualBand(g) { return g.isCFA === true && DUAL_BAND.test(String(g.filter || "").trim()); }
+function groupName(g) { return (g.filter || "no filter") + " " + g.exposureTime + "s"; }
+var gradientDone = [];
+if (CFG.gradient) {
+   ["correct", "channelsOf"].forEach(function (name) {
+      var original = WBPPGradientCorrection.prototype[name];
+      WBPPGradientCorrection.prototype[name] = function (group) {
+         var e = this.engine, setting = e.localNormalizationDualNarrowband;
+         e.localNormalizationDualNarrowband = setting || isDualBand(group);
+         try {
+            var r = original.apply(this, arguments);
+            if (name == "correct")
+               gradientDone.push({ of: group, corrected: true, detail: r.cached ? "from WBPP's cache"
+                  : (r.channelData || []).map(function (c) {
+                       return c.filter + ": correlation " + c.correlation.toFixed(3);
+                    }).join(", ") });
+            return r;
+         } catch (x) {
+            if (name == "correct")
+               gradientDone.push({ of: group, corrected: false, detail: String((x && x.message) || x) });
+            throw x;
+         } finally {
+            e.localNormalizationDualNarrowband = setting;
+         }
+      };
+   });
+}
+
+// Turn the correction on in WBPP; throws when this PixInsight can't do it at all.
+function setUpGradientCorrection(engine) {
+   configureGaia();
+   provideMARS();
+   var problem = WBPPGradientCorrection.unavailabilityReason() || WBPPGradientCorrection.marsUnavailabilityReason();
+   if (problem) throw new Error("the gradient correction is not possible: " + problem);
+   var width = CFG.gradient;
+   engine.localNormalization = true;
+   engine.localNormalizationGradientCorrection = true;
+   engine.localNormalizationGradientReferences = "";   // MARS for every group
+   engine.localNormalizationFluxCalibration = width.ha
+      ? JSON.stringify({ Ha: { bandwidth: width.ha }, OIII: { bandwidth: width.oiii } }) : "";
+}
+
+// What became of each group's correction, those WBPP never got to included.
+function gradientResults(ops) {
+   var results = gradientDone.map(function (d) {
+      return { group: groupName(d.of), corrected: d.corrected, detail: d.detail };
+   });
+   ops.forEach(function (op) {
+      if (!/gradient correction/i.test(op.name || "")) return;
+      if (gradientDone.some(function (d) { return d.of === op.group; })) return;
+      results.push({ group: op.group ? groupName(op.group) : "?", corrected: false,
+                     detail: op.statusMessage || "WBPP did not get to it" });
+   });
+   if (!results.length)
+      results.push({ group: "all groups", corrected: false, detail: "WBPP had no local normalization reference to correct" });
+   return results;
+}
+
 // Progress: the operation of WBPP's queue it's on, by name. The percentage counts operations;
 // pi-wbpp.sh's bar follows its time estimate instead where it has one. The label leaves the
 // count out: operations differ hugely in length, so "5/32" stalls while the bar moves.
@@ -65,6 +131,37 @@ OperationQueue.prototype.executeTask = function (index) {
    writeProgress(100 * index / n, op && op.name ? op.name.trim() : "working");
    executeTask.call(this, index);
 };
+
+// The light groups WBPP integrates.
+function lightGroups() {
+   return engine.groupsManager.groupsForMode(BPP.GroupingMode.POST).filter(function (g) {
+      return g.imageType == ImageType.Light;
+   });
+}
+
+// The image name a group's master gets in a project (pi-wbpp.sh --to-project): its filter.
+function imageName(g) {
+   var id = String(g.filter || "").trim().replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+   if (id == "" || id == "NoFilter") return "master";
+   return /^[0-9]/.test(id) ? "_" + id : id;
+}
+
+// Each light group's autocropped master of this run, for pi-wbpp.sh --to-project: the drizzled
+// one, else the one that isn't. (With separate RGB masters, only the group that combines them.)
+function mastersToAdd() {
+   return lightGroups().filter(function (g) {
+      return [BPP.AssociatedChannel.R, BPP.AssociatedChannel.G, BPP.AssociatedChannel.B]
+                .indexOf(g.associatedRGBchannel) < 0;
+   }).map(function (g) {
+      var m = { group: groupName(g), id: imageName(g), narrowband: isDualBand(g), path: "", kind: "" };
+      [[BPP.MasterType.DRIZZLE, "drizzle " + CFG.drizzle.scale + "x, autocrop"],
+       [BPP.MasterType.MASTER_LIGHT, "autocrop"]].forEach(function (c) {
+         var path = g.getMasterFileName(c[0], BPP.MasterVariant.CROPPED);
+         if (!m.path && path && File.exists(path)) { m.path = path; m.kind = c[1]; }
+      });
+      return m;
+   });
+}
 
 function groupsSummary(engine) {
    return engine.groupsManager.groupsForMode(BPP.GroupingMode.PRE).map(function (g) {
@@ -107,6 +204,8 @@ parseFileParameters = function (engine) {
       engine.groupingKeywordsEnabled = true;
       CFG.keywords.forEach(function (k) { engine.keywords.add(k, BPP.KeywordMode.PRE); });
 
+      if (CFG.gradient) setUpGradientCorrection(engine);
+
       engine.groupsManager.clear();   // only our files, whatever was loaded before
       loaded = { ok: true, added: 0, failed: [], groups: [] };
       CFG.files.forEach(function (path) {
@@ -115,21 +214,30 @@ parseFileParameters = function (engine) {
          else loaded.failed.push(path + ": " + r.message);
       });
       if (CFG.outputDir) engine.outputDirectory = CFG.outputDir;
-      var post = engine.groupsManager.groupsForMode(BPP.GroupingMode.POST).filter(function (g) {
-         return g.imageType == ImageType.Light;
-      });
+      var post = lightGroups();
       loaded.drizzle = post.map(function (g) {
          var d = g.drizzleData;
          return g.filter + " " + g.exposureTime + "s: " + (g.isDrizzleEnabled()
             ? "scale " + d.scale + ", drop shrink " + d.dropShrink + ", function " + (d.function == DrizzleIntegration.Kernel_Square ? "Square" : d.function) : "off");
       });
+      if (CFG.gradient) {
+         var flux = WBPPGradientCorrection.fluxCalibrationFromText(engine.localNormalizationFluxCalibration);
+         loaded.gradient = post.map(function (g) {
+            var c = engine.gradientCorrection.channelsOf(g, g.isCFA === true);
+            return groupName(g) + ": " + (c.error || c.channels.join(", ")
+               + (c.dualNarrowband ? " (Ha " + flux.Ha.bandwidth + " nm, OIII " + flux.OIII.bandwidth + " nm)" : ""));
+         });
+      }
       loaded.groups = groupsSummary(engine);
+      loaded.images = post.map(function (g) { return { group: groupName(g), id: imageName(g), narrowband: isDualBand(g) }; });
       // for pi-wbpp.sh's time estimate
       var first = post.length ? post[0] : null;
       loaded.estimate = {
          width: first && first.size ? first.size.width : 0,
          height: first && first.size ? first.size.height : 0,
          localNormalization: engine.localNormalization === true,
+         gradient: engine.localNormalizationGradientCorrection === true,
+         drizzleScale: CFG.drizzle.scale,
          post: post.map(function (g) { return { frames: g.fileItems.length, drizzle: g.isDrizzleEnabled() }; })
       };
 
@@ -154,7 +262,10 @@ try {
       result.failedSteps = ops.filter(function (op) {
          return op.status == OperationBlockStatus.FAILED;
       }).map(function (op) { return op.name ? op.name.trim() : "?"; });
+      if (CFG.gradient) result.gradient = gradientResults(ops);
       result.steps = ops.length;
+      result.drizzleScale = CFG.drizzle.scale;
+      result.masters = mastersToAdd();
       result.log = engine.logsFileName || "";
       result.ok = Runtime.jsScriptResult !== false && ops.length > 0;
       if (!result.ok) result.error = ops.length ? "WBPP stopped with an error" : "WBPP did not start";

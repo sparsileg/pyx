@@ -85,6 +85,7 @@ SESSION = re.compile(r"-sess-\d{8}$")
 class Job:
     def __init__(self, jid, script, argv, cwd, project, env=None):
         self.id, self.script, self.argv, self.cwd, self.project = jid, script, argv, cwd, project
+        self.pxproject = (env or {}).get("PI_PROJECT")
         self.cmd = shlex.join([script["name"]] + argv[1:])
         self.started, self.ended = time.time(), None
         self.status, self.exit = "running", None
@@ -208,6 +209,13 @@ class Job:
                     "next": self.base + len(self.lines)}
 
 
+def works_on_pxproject(script, argv):
+    """Whether a job works on the PixInsight project: always, or with the option that asks for it."""
+    px = script.get("pxproject")
+    return px is True or bool(px) and any(
+        o == px for o, _ in scriptlib.split_command(script, argv[1:])["options"])
+
+
 def project_of(script, argv, cwd):
     """The project a job works on, by folder name, or None: see docs/gui-design.md."""
     parsed = scriptlib.split_command(script, argv[1:])
@@ -266,20 +274,25 @@ class Jobs:
         script = by_name[name]
         argv = [os.path.join(BIN, name)] + [expand(w) for w in words[1:]]
         project, env = project_of(script, argv, cwd), {}
-        if script.get("pxproject"):
+        if works_on_pxproject(script, argv):
             # The project is given to the job as it is now: choosing another while it runs
             # doesn't change it. One job at a time per PixInsight project.
             path = read_project()
             if not path:
                 raise ValueError("choose a PixInsight project at the top of the page first")
             env["PI_PROJECT"] = path
-            project = "PixInsight project " + os.path.basename(path)
+            if script["pxproject"] is True:     # the PixInsight project is all it works on
+                project = "PixInsight project " + os.path.basename(path)
         with self.lock:
-            if project:
-                for j in self.jobs.values():
-                    if j.status == "running" and j.project == project:
-                        raise BusyError(f"project {project} already has a job running: "
-                                        f"#{j.id} {j.cmd}")
+            for j in self.jobs.values():
+                if j.status != "running":
+                    continue
+                if project and j.project == project:
+                    raise BusyError(f"project {project} already has a job running: "
+                                    f"#{j.id} {j.cmd}")
+                if env and j.pxproject == env["PI_PROJECT"]:
+                    raise BusyError(f"PixInsight project {os.path.basename(j.pxproject)} already has "
+                                    f"a job running: #{j.id} {j.cmd}")
             job = Job(self.next_id, script, argv, os.path.realpath(cwd), project, env)
             self.jobs[job.id] = job
             self.next_id += 1

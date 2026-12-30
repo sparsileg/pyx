@@ -17,8 +17,8 @@ if not.
 | [`bin/pi-make-master.sh`](bin/pi-make-master.sh) | Builds a library master (bias, dark, dark flat) or an imaging session's master flat, and files it under a consistent name. |
 | [`bin/pi-compare-rejection.sh`](bin/pi-compare-rejection.sh) | Compares ImageIntegration's pixel-rejection algorithms on your own calibration subs and reports which gives the best master. |
 | [`bin/pi-reject-subframes.sh`](bin/pi-reject-subframes.sh) | Calibrates each session's lights into a work folder, measures them with SubframeSelector and lists the clearly bad frames in the session's `analysis/rejected_FILTER.txt`. |
-| [`bin/pi-wbpp.sh`](bin/pi-wbpp.sh) | Runs WBPP headless on a session or project, leaving out the rejected frames; WBPP does the weighting. Estimates how long the run will take, and learns from each run. |
-| [`bin/pi-correct.sh`](bin/pi-correct.sh) | Runs BlurXTerminator (correct only), then SpectrophotometricFluxCalibration on an image in the chosen PixInsight project, named by its identifier, and saves the project with both steps in the image's history. |
+| [`bin/pi-wbpp.sh`](bin/pi-wbpp.sh) | Runs WBPP headless on a session or project, leaving out the rejected frames; WBPP does the weighting. Can correct gradients with the MARS sky survey (`--gradient`), and put the masters in the chosen PixInsight project (`--to-project`). Estimates how long the run will take, and learns from each run. |
+| [`bin/pi-mgc.sh`](bin/pi-mgc.sh) | Corrects an image's gradients and colours: runs ImageSolver, BlurXTerminator (correct only), Ha removal (dual-band, if asked for), SpectrophotometricFluxCalibration, MultiscaleGradientCorrection, then SpectrophotometricColorCalibration, each optional, on an image in the chosen PixInsight project, named by its identifier, and saves the project with the steps in the image's history. |
 | [`bin/pi-process-history.sh`](bin/pi-process-history.sh) | Writes a project's processing history as readable text, `processing-history.md`, from the process icon files (`.xpsm`) saved in it: each image's steps in order, with their masks and the settings changed from PixInsight's defaults. |
 | [`bin/pi-archive.sh`](bin/pi-archive.sh) | Checks that a finished project is ready to archive (results folders looked through, final images and processing history saved), then compresses it (each session folder and `.xisf` file in its own tested 7z, the rest as it is), copies it to the backup drive and/or uploads it to B2, and deletes its work copy. |
 | [`bin/pi-restore-archive.sh`](bin/pi-restore-archive.sh) | Restores a project, or some of its sessions and files, from the backup drive, B2 or a work copy, checking every file against the manifest before and after. |
@@ -78,24 +78,103 @@ not the ASIAIR's default `IC 410`); a misnamed target is refused with a reminder
 It warns when no frame has come for 15 minutes (`--idle`). Renaming and
 moving the ASIAIR's folder to its archive folder after the session (`--finish`) is not done yet.
 
-### pi-correct.sh
+### pi-wbpp.sh --gradient
+
+```
+pi-wbpp.sh --gradient -n     # the groups, and how each one's gradients would be corrected
+pi-wbpp.sh --gradient        # in pyx: the Gradient correction checkbox
+```
+
+WBPP (3.4.0 and later) can take the gradients out of a group's local normalization reference by
+comparing it with the MARS sky survey (MultiscaleGradientCorrection); normalizing the frames to
+that reference takes the gradients out of them too. It's off unless asked for. Each group gets
+the channels that suit its filter: Ha and OIII for the dual-band ones (`duo`), with the
+bandwidths in `PI_DUO_BANDWIDTH`, and red, green and blue for the others. WBPP's own window has
+one dual-band setting for the whole run; here a project with both kinds of filter takes one run.
+
+It needs a MARS database that covers the target and a Gaia database with spectra, both chosen
+in the usual PixInsight, and at least 3 frames in the group. The run stops at the start when a
+database is missing. If a group's correction fails later on, WBPP finishes without it, and the
+script says which group and why and exits with code 2.
+
+### pi-wbpp.sh --drizzle
+
+`--drizzle 2` (the default), `1` or `none` sets the drizzle scale for every light group; with
+`none`, WBPP makes only the normal masters. The drop shrink is always 1.0 with a Square kernel.
+The time estimate learns each choice separately.
+
+### pi-wbpp.sh --to-project
+
+```
+pi-wbpp.sh --to-project              # in pyx: Add masters to the project
+pi-wbpp.sh --to-project --correct    # and ImageSolver, BXT (correct only) and SPFC on them (not in pyx)
+```
+
+When WBPP is done, each filter's autocropped master from that run goes in the PixInsight project
+chosen in pyx (`PI_PROJECT`; see [`config.example`](config.example)): the drizzled one, or the one
+that isn't when there is no drizzled one. The master is opened, cloned and closed, and the clone is
+named after its filter: `duo`, `ircut`. If the project has an image of that name already, it stays
+as it is and the new one is `duo1`. The project then has its own copy, with the master's history,
+header data and astrometric solution, and doesn't need the results folder.
+
+`--correct` runs what `pi-mgc.sh` runs, up to SPFC, on each image added, with narrowband SPFC for the
+dual-band filters (`PI_DUO_BANDWIDTH`) and broadband for the others. If a step fails on an image,
+that image is added without any of the corrections, the job says so, and `pi-mgc.sh` can be run
+on it later.
+
+Close the project in PixInsight first. It's saved as a new copy, which replaces the old one only
+when that worked; whatever happens, WBPP's results are kept. It doesn't go with `--gui`.
+
+### pi-mgc.sh
 
 The project scripts work inside a PixInsight project. Choose the project once, with the
 **Project** button at the top of pyx's page (or `PI_PROJECT`, see `config.example`); after
 that the commands name only an image, by its identifier in PixInsight's view list:
 
 ```
-pi-correct.sh MasterLight_ircut                  # BXT (correct only), then SPFC, broadband
-pi-correct.sh --narrowband MasterLight_duo       # SPFC for a dual-band filter (Ha and OIII)
-pi-correct.sh --no-spfc MasterLight_ircut        # BXT only
+pi-mgc.sh MasterLight_ircut                  # ImageSolver, BXT (correct only), SPFC, MGC, then SPCC, broadband
+pi-mgc.sh --narrowband MasterLight_duo       # SPFC, MGC and SPCC for a dual-band filter (Ha and OIII)
+pi-mgc.sh --no-solve --no-spfc --no-mgc --no-spcc MasterLight_ircut   # BXT only
+pi-mgc.sh --no-solve --no-bxt --no-spfc --no-spcc MasterLight_ircut   # MGC only, on an image SPFC has calibrated
 ```
 
 A hidden PixInsight loads the project, runs the steps and saves it as a new copy beside it; only
 if every step worked does the copy take the project's place, so a failure leaves the project as
-it was. Close the project in PixInsight first (saving it there afterwards would undo this). SPFC
-needs the image plate-solved (WBPP's masters are) and uses the Gaia databases set up in the
+it was. Close the project in PixInsight first (saving it there afterwards would undo this). ImageSolver
+solves the image afresh, starting from the solution or header it has; SPFC needs that (or, with
+`--no-solve`, the one WBPP gave the master). Both use the Gaia databases set up in the
 usual PixInsight. Broadband SPFC uses PixInsight's default filters, the Sony colour sensor
-curves with a UV/IR-cut filter.
+curves with a UV/IR-cut filter. Narrowband SPFC takes the filter's bandwidths from
+`PI_DUO_BANDWIDTH`, Ha then OIII (`"15 35"`); `--bandwidth` gives others, two in the same order or
+one for both.
+
+```
+pi-mgc.sh --ha-removal duo     # narrowband SPFC, and Ha removal, between BXT and SPFC
+```
+
+`--ha-removal` takes out the Ha that reaches green and blue through a dual-band filter, and the Hβ
+that looks the same: `G - (R - med(R))*weight`, and the same for blue. It measures the weights on
+the image itself, which must be linear, in many small areas of nebula, and prints them with how far
+the areas agree. It then picks how much of each to apply, for green and blue apart: from 100% down
+to 60% in steps of 5, the most that leaves no dark hole in bright nebula. It prints its choice and
+the dark spots it ignored: those in faint nebula, and bright red stars. If 60% still leaves a hole
+it applies that and warns. PixelMath applies the result, so the image's history has the formula. Where OIII
+follows the Ha everywhere, the two can't be told apart and the weights come out high;
+`--ha-strength 90` applies 90% of both instead of choosing. Without a clear answer it stops and the project stays as it
+was. Run it before SPFC, not after: it changes the stars' colours, which SPFC measures.
+
+MGC compares the image with the MARS sky survey, using the MARS files chosen in the usual
+PixInsight, and finds its scale factors itself. It needs SPFC's flux calibration: with `--no-spfc`
+the image must have one already, else nothing is changed. It prints each channel's scale factor and
+its correlation with MARS, and MGC's own warnings.
+`--scale` is the gradient scale in pixels (default 1024): less follows finer gradients, but can take
+out real nebulosity.
+
+SPCC, the last step, calibrates the colours on the stars. Its background reference is a 50 x 50 pixel
+patch of dark sky with few stars, which the script finds; it prints where, the patch's levels before
+and after, and the colour factors. The white reference is Average Spiral Galaxy, or Photon Flux with
+`--narrowband`, and the filters are SPFC's. The image then gets a linked stretch on screen; its data
+stay linear. `--no-spcc` leaves both out. An image that isn't in colour is left as it is.
 
 ### pi-process-history.sh
 
@@ -292,7 +371,8 @@ two passes in step ([why](docs/frame-selection-analysis.md#cosmetic-correction-s
 Set `PI_WBPP_ICONS` only to use your own icon file.
 
 `pi-wbpp.sh` estimates each run from a timing model: seconds per frame for each WBPP step,
-scaled by the frames' pixel count, plus a time per master and per run. It starts from the values
+scaled by the frames' pixel count, plus a time per master, per gradient correction and per run
+(the drizzle and per-master times are kept separately for each drizzle scale). It starts from the values
 in [`timings.example.json`](timings.example.json) and keeps what it learns in `PI_TIMINGS`
 (default `~/.config/pyx/timings.json`). After each headless run that succeeds it
 reads WBPP's log and blends the step times in (a moving average, so recent runs count most).

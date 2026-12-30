@@ -92,12 +92,25 @@ def parsing(work):
     check("exit codes over two lines", by["pi-archive.sh"]["exit_codes"].get("5", "").startswith("the backup"))
     wb = {o["long"]: o for o in by["pi-wbpp.sh"]["options"]}
     check("a value of many words", wb["--learn"]["many"])
+    check("--correct off the form, --to-project on it", wb["--correct"].get("omit") and not wb["--to-project"].get("omit"))
+    prep = by["pi-mgc.sh"]
+    ha = {o["long"]: o for o in prep["options"]}
+    check("Gradient and color correction's Ha removal", prep["title"] == "Gradient and color correction" and ha["--ha-strength"]["value"] == "PCT"
+          and not ha["--ha-removal"].get("invert") and ha["--no-bxt"].get("invert"), prep["title"])
+    check("ask and needs hints", ha["--narrowband"].get("ask") and ha["--ha-removal"].get("needs") == ["--narrowband"]
+          and ha["--ha-strength"].get("needs") == ["--ha-removal"]
+          and ha["--bandwidth"].get("needs") == ["--narrowband"] and ha["--no-spcc"].get("invert")
+          and ha["--scale"].get("needs") == ["--no-mgc"] and ha["--no-mgc"].get("invert"))
+    sl.shown_defaults(prep, {"PI_DUO_BANDWIDTH": "15 35"})
+    check("the bandwidth field shows the config's", ha["--bandwidth"]["shown"] == "15 35", ha["--bandwidth"])
 
     sc = by["pi-new-session.sh"]
     p = sl.split_command(sc, ["-T", "-20", "--exposure=300", "P", "duo", "--bogus"])
     check("split: negative values, --x=v, unknown",
           p["options"] == [("--temp", "-20"), ("--exposure", "300")]
           and p["positional"] == ["P", "duo"] and p["unknown"] == ["--bogus"], p)
+    p = sl.split_command(by["pi-wbpp.sh"], ["-"])   # an option being typed in the Command box
+    check("split: a lone dash is not a folder", p["positional"] == [] and p["unknown"] == ["-"], p)
     p = sl.split_command(by["pi-wbpp.sh"], ["-n", "--learn", "a.log", "b.log"])
     check("split: many values take the rest", p["options"] == [("--dry-run", None), ("--learn", ["a.log", "b.log"])], p)
 
@@ -113,8 +126,13 @@ def parsing(work):
                        ("#gui option --alpha fill=moon", "unknown fill"),
                        ("#gui order soon", "whole number"),
                        ("#gui option --beta required", "takes no value"),
+                       ("#gui option --beta ask", "ask is for"),
+                       ("#gui option --alpha needs=--gamma", "not an option"),
+                       ("#gui option --beta needs=--alpha", "take no value"),
                        ("#gui choice --alpha zz \"x\"", "isn't one of"),
                        ("#gui arg NAME folder cwd", "cwd is for"),
+                       ("#gui pxproject --gamma", "not an option"),
+                       ("#gui pxproject --beta --alpha", "at most one option"),
                        ("#gui nocwd now", "takes nothing")]:
         bad = os.path.join(work, "badbin")
         os.makedirs(bad, exist_ok=True)
@@ -191,6 +209,8 @@ def server(work):
         check("job started", code == 200 and j["status"] == "running" and j["project"] == "P1", j)
         code, d = call("/api/run", {"cmd": "pi-wbpp.sh -n", "cwd": os.path.join(work, "P1")})
         check("one job per project", code == 409 and "P1" in d.get("error", ""), d)
+        code, d = call("/api/run", {"cmd": "pi-wbpp.sh -n --to-project", "cwd": work})
+        check("--to-project needs a PixInsight project", code == 400 and "choose a PixInsight project" in d.get("error", ""), d)
         time.sleep(1.5)
         code, out = call(f"/api/jobs/{j['id']}/output?from=0")
         check("job output", code == 200 and any("Copying new frames" in x for x in out["lines"]), out)

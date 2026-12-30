@@ -18,6 +18,10 @@ and, optionally, in "#gui" hint lines after the help block (see docs/gui-design.
                      top: the field goes first in the form; required: the form wants a value;
                      other: with choices=, a value of one's own may be typed too
                      (Custom… in the form);
+                     needs=--a,--b: the field is shown only while those switches say Yes (or it
+                     has a value); setting one to No clears it;
+                     ask: for a flag that says what the script's view argument is: a Yes/No
+                     under that argument that must be answered, afresh for each image chosen;
                      invert: for a --no-x flag, a box ticked by default, labelled positively;
                      unticking it gives the flag;
                      the form keeps each field's last value, except:
@@ -38,6 +42,7 @@ and, optionally, in "#gui" hint lines after the help block (see docs/gui-design.
   #gui pxproject                                it works on the PixInsight project chosen at the
                                                 top of the page (PI_PROJECT): the form shows it,
                                                 and one job at a time works on it
+  #gui pxproject --long                         the same, but only when --long is given
   #gui nocwd                                    it doesn't matter where it runs: no run-in
                                                 folder in the form; jobs run in the home folder
   #gui task "Name" --opt VALUE ...              an entry of the Task dropdown
@@ -238,6 +243,10 @@ def apply_hints(script, lines):
                 if w[5:] not in FILLS:
                     raise ScriptError(f"{name}: {where}: unknown fill (one of {', '.join(sorted(FILLS))})")
                 target["fill"] = w[5:]
+            elif w == "ask" and "long" in target:
+                target["ask"] = True
+            elif w.startswith("needs=") and "long" in target:
+                target["needs"] = [opt(x, where)["long"] for x in w[6:].split(",")]
             elif w.startswith("choices="):
                 pairs = [c.partition(":") for c in w[8:].split(",") if c]
                 target["choices"] = [v for v, _, _ in pairs]
@@ -277,6 +286,11 @@ def apply_hints(script, lines):
                 raise ScriptError(f"{name}: {where}: other is for an option with choices=")
             if o.get("invert") and o["value"]:
                 raise ScriptError(f"{name}: {where}: invert is for an option that takes no value")
+            if o.get("ask") and (o["value"] or o.get("invert") or not any(a.get("view") for a in script["args"])):
+                raise ScriptError(f"{name}: {where}: ask is for a plain flag of a script with a view argument (give that hint first)")
+            for w in o.get("needs", []):
+                if opts[w]["value"] or w == o["long"]:
+                    raise ScriptError(f"{name}: {where}: needs= names other options, ones that take no value")
         elif kind == "one-of":
             required = "required" in words
             neither = [w[8:] for w in words if w.startswith("neither=")]
@@ -323,9 +337,10 @@ def apply_hints(script, lines):
         elif kind == "hide":
             script["hide"] = True
         elif kind == "pxproject":
-            if words:
-                raise ScriptError(f"{name}: {where}: pxproject takes nothing after it")
-            script["pxproject"] = True
+            # True, or the option that makes the script work on the project
+            if len(words) > 1:
+                raise ScriptError(f"{name}: {where}: pxproject takes at most one option")
+            script["pxproject"] = opt(words[0], where)["long"] if words else True
         elif kind == "nocwd":
             if words:
                 raise ScriptError(f"{name}: {where}: nocwd takes nothing after it")
@@ -338,7 +353,7 @@ def apply_hints(script, lines):
             if parsed["unknown"]:
                 raise ScriptError(f"{name}: {where}: not options of the script: {' '.join(parsed['unknown'])}")
             script["tasks"].append({"name": words[0], "args": tokens})
-    if any(a.get("view") for a in script["args"]) and not script["pxproject"]:
+    if any(a.get("view") for a in script["args"]) and script["pxproject"] is not True:
         raise ScriptError(f"{name}: a view argument is for a script with #gui pxproject")
     if script["nocwd"] and any(a.get("cwd") for a in script["args"]):
         raise ScriptError(f"{name}: #gui nocwd: an argument is cwd, so where it runs matters")
@@ -383,7 +398,7 @@ def split_command(script, tokens):
             positional.extend(tokens[i + 1:])
             break
         long_, eq, val = t.partition("=")
-        if t.startswith("-") and len(t) > 1 and not re.fullmatch(r"-\d+(\.\d+)?", t):
+        if t.startswith("-") and not re.fullmatch(r"-\d+(\.\d+)?", t):
             o = opts.get(long_ if eq else t)
             if not o:
                 unknown.append(t)

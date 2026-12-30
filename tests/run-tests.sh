@@ -14,7 +14,8 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/pis-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 export PIS_CONFIG=/nonexistent          # ignore the user's config
 unset PI_LIBRARY_ROOT PI_BIAS_LIBRARY PI_DARK_LIBRARY PI_DARKFLAT_LIBRARY PI_WBPP_ICONS \
-  PI_SITE_MIDNIGHT PI_WORK_DIR PI_ARCHIVE_DIR PI_TARGETS_DIR PI_ASIAIR_DIR PI_ASIAIR_URL PI_LIVE_STACK_DIR
+  PI_SITE_MIDNIGHT PI_WORK_DIR PI_ARCHIVE_DIR PI_TARGETS_DIR PI_ASIAIR_DIR PI_ASIAIR_URL PI_LIVE_STACK_DIR \
+  PI_DUO_BANDWIDTH PI_PROJECT
 export PI_TIMINGS=$work/timings.json
 
 pass=0 fail=0
@@ -256,6 +257,59 @@ check "wbpp: CC icon from the repository" 0 "CC: CC"            -- "$wb" -n
 check "wbpp: no --output (always results/)" 1 "unknown option: --output" -- "$wb" -n --output "$work/elsewhere"
 check "wbpp: estimate from the seed"    0 "Estimated time: .*seed values" -- "$wb" -n
 check "wbpp: estimate by step"          0 "Drizzle integration +[0-9]+ s" -- "$wb" -n -v
+check "wbpp: --drizzle none"            0 "drizzle .*: off" -- "$wb" -n --drizzle none
+check "wbpp: --drizzle none, no drizzle time" 0 "^none$" \
+  -- bash -c '"$@" 2>&1 | grep "Drizzle integration" || echo none' _ "$wb" -n -v --drizzle none
+check "wbpp: bad --drizzle"             1 "--drizzle wants none, 1 or 2: 3" -- "$wb" -n --drizzle 3
+check "wbpp: --correct needs --to-project" 1 "give both" -- "$wb" -n --correct
+check "wbpp: --to-project not with --gui" 1 "doesn't go with --gui" -- "$wb" --gui --to-project
+mkdir -p "$work/p.pxiproject" && touch "$work/p.pxiproject/project.xosm"
+check "wbpp: --to-project, what it adds" 0 "to the project: ircut .* as ircut, .*broadband" \
+  -- env PI_PROJECT="$work/p.pxiproject" "$wb" -n --to-project --correct
+# pi-mgc.sh: its options, and the weights of Ha removal.
+mgc=$here/../bin/pi-mgc.sh
+mkdir -p "$work/q.pxiproject" && echo '<MainView id="duo"/>' >"$work/q.pxiproject/project.xosm"
+check "mgc: Ha removal is off by default" 0 "Would run on duo: ImageSolver, then BlurXTerminator \(correct only\), then SPFC" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --narrowband duo
+check "mgc: Ha removal between BXT and SPFC" 0 "\(correct only\), then Ha removal \(90%\), then SPFC" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --narrowband --ha-removal --ha-strength 90 duo
+check "mgc: Ha removal chooses its strength" 0 "then Ha removal \(automatic strength\), then SPFC" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --ha-removal duo
+check "mgc: --ha-removal implies --narrowband" 0 "then SPFC, narrowband" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --ha-removal duo
+check "mgc: --ha-strength ignored without --ha-removal" 0 "\(correct only\), then SPFC, broadband" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --ha-strength 90 duo
+check "mgc: two bandwidths" 0 "Ha 12 nm, OIII 30.5 nm" \
+  -- env PI_PROJECT="$work/q.pxiproject" PI_DUO_BANDWIDTH="15 35" "$mgc" -n --narrowband --bandwidth "12, 30.5" duo
+check "mgc: one bandwidth for both" 0 "Ha 7 nm, OIII 7 nm" \
+  -- env PI_PROJECT="$work/q.pxiproject" PI_DUO_BANDWIDTH="15 35" "$mgc" -n --narrowband --bandwidth 7 duo
+check "mgc: the config's bandwidths by default" 0 "Ha 15 nm, OIII 35 nm" \
+  -- env PI_PROJECT="$work/q.pxiproject" PI_DUO_BANDWIDTH="15 35" "$mgc" -n --narrowband duo
+check "mgc: bad --bandwidth" 1 "one number or two" -- "$mgc" -n --narrowband --bandwidth "1 2 3" duo
+check "mgc: MGC, then SPCC, narrowband" 0 "then SPFC, narrowband.*, then MGC, dual narrowband \(scale 1024\), then SPCC, narrowband; then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --narrowband duo
+check "mgc: MGC alone, with a scale" 0 "Would run on duo: MGC \(scale 512\); then" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --no-solve --no-bxt --no-spfc --no-spcc --scale 512 duo
+check "mgc: --no-mgc" 0 "then SPFC, broadband, then SPCC, broadband; then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --no-mgc duo
+check "mgc: --no-spcc" 0 "then MGC \(scale 1024\); then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$mgc" -n --no-spcc duo
+check "mgc: bad --scale" 1 "--scale: one of" -- "$mgc" -n --scale 1000 duo
+check "mgc: every step off" 1 "nothing to do" -- "$mgc" -n --no-solve --no-bxt --no-spfc --no-mgc --no-spcc duo
+check "mgc: bad --ha-strength" 1 "from 1 to 100, not 0" -- "$mgc" -n --narrowband --ha-removal --ha-strength 0 duo
+check "ha-removal.js: weights of made images" 0 "a weight of 1 or more" -- node "$here/ha-removal-tests.js"
+check "background.js: a patch of sky in made images" 0 "no data anywhere" -- node "$here/background-tests.js"
+check "wbpp: bad PI_DUO_BANDWIDTH"      1 "PI_DUO_BANDWIDTH: two bandwidths" \
+  -- env PI_DUO_BANDWIDTH=15 "$wb" -n --gradient
+# Needs MARS and Gaia databases with spectra, chosen in the usual PixInsight.
+out=$(env PI_DUO_BANDWIDTH="15 35" "$wb" -n -v --gradient "$proj" 2>&1)
+if grep -q "gradient correction is not possible" <<<"$out"; then
+  echo "SKIP  wbpp: --gradient (${out##*not possible: })"
+else
+  check "wbpp: --gradient, duo as Ha and OIII" 0 "gradient correction duo .*: Ha, OIII, OIII \(Ha 15 nm, OIII 35 nm\)" -- echo "$out"
+  check "wbpp: --gradient, ircut as RGB"  0 "gradient correction ircut .*: R, G, B$" -- echo "$out"
+  check "wbpp: --gradient in the estimate" 0 "Gradient correction +[0-9]+ s" -- echo "$out"
+fi
 
 # --- timing model (on a trimmed log of a real run: 241 frames of 9 MP, 2 masters) ---------
 tm=$here/../lib/wbpp-timings.py
@@ -320,6 +374,28 @@ assert "timings: model unchanged by it" "timings: model changed by a far-off run
 sed 's/PixInsight Core 1.9.6/PixInsight Core 1.9.7/' "$work/sleep.log" >"$work/newpi.log"
 check "timings: version change noticed" 0 "1.9.6.*-> PixInsight 1.9.7.*learning faster" \
   -- python3 -I "$tm" learn "$m1" "$work/newpi.log"
+# a gradient correction (pi-wbpp.sh --gradient) has a time of its own; one that failed isn't learned
+awk '{print} /11:20:29.*End selection of local normalization/ && !d++ {
+  print "[2026-12-14 11:20:29] * Begin gradient correction of the local normalization reference image"
+  print "[2026-12-14 11:20:43] * End gradient correction of the local normalization reference image"}' \
+  "$sample" >"$work/gradient.log"
+m2=$work/model2.json
+python3 -I "$tm" learn "$m2" "$work/gradient.log" 2>/dev/null
+assert "timings: gradient correction learned" "timings: gradient correction not learned as 14 s" \
+  test "$(step "$m2" ln_gradient)" = 14.0
+{ cat "$work/gradient.log"
+  echo "[2026-12-14 11:28:20] Gradient correction of the local normalization reference image not applied"; } >"$work/nogradient.log"
+seed=$(step "$here/../timings.example.json" ln_gradient)
+python3 -I "$tm" learn "$work/model3.json" "$work/nogradient.log" 2>/dev/null
+assert "timings: failed gradient correction not learned" "timings: failed gradient correction learned" \
+  test "$(step "$work/model3.json" ln_gradient)" = "$seed"
+# each drizzle scale has its own times: a 1x run leaves the 2x ones alone, and the reverse
+{ echo "[2026-12-14 11:16:09] DI.scale = 1.00;"; cat "$sample"; } >"$work/1x.log"
+python3 -I "$tm" learn "$work/model4.json" "$work/1x.log" 2>/dev/null
+assert "timings: 1x drizzle learned on its own" "timings: 1x drizzle not kept apart" \
+  test "$(step "$work/model4.json" drizzle_1x)" = "$(step "$m2" drizzle)"
+assert "timings: 1x leaves 2x alone" "timings: 1x changed the 2x drizzle time" \
+  test "$(step "$work/model4.json" drizzle)" = "$(step "$here/../timings.example.json" drizzle)"
 # a step WBPP took from its execution cache is not learned
 awk '{print} /Begin cosmetic/ && !d++ {print "[2026-12-14 11:16:20] Cosmetic Correction: all 73 files are cached, execution is skipped."}' \
   "$sample" >"$work/cached.log"

@@ -30,9 +30,12 @@
 #   PI_ASIAIR_LINK       pi-mount-asiair.sh: a link it points at the mounted share (default
 #                        ~/cloud/asiair; empty: no link)
 #   PI_LIVE_STACK_DIR    pi-live-copy.sh: the folder a live stack watches (no default)
+#   PI_DUO_BANDWIDTH     the dual-band filter's bandwidths in nm, Ha then OIII, e.g. "15 35", for
+#                        pi-wbpp.sh --gradient and pi-mgc.sh --narrowband (default:
+#                        PixInsight's, 3 nm for both)
 #   PI_PROJECT           the PixInsight project (.pxiproject folder) that the project scripts
-#                        (pi-correct.sh) work on, by view identifier (default: the one chosen at
-#                        the top of pyx's page, kept in the file "project" beside the config file)
+#                        (pi-mgc.sh, pi-wbpp.sh --to-project) work on, by view identifier
+#                        (default: the one chosen at the top of pyx's page, kept in the file "project" beside the config file)
 # Config file: $PIS_CONFIG, default ${XDG_CONFIG_HOME:-~/.config}/pyx/config (or the folder's
 # old name, pixinsight-scripts, while there's no pyx folder), a bash file of VAR=value lines
 # (see config.example).
@@ -49,7 +52,8 @@ pis_load_config() {
   local v vars=(PI_EXE PI_LIBRARY_ROOT PI_BIAS_LIBRARY PI_DARK_LIBRARY PI_DARKFLAT_LIBRARY
                 PI_WBPP_ICONS PI_SITE_MIDNIGHT PI_WORK_DIR PI_TIMINGS PI_ARCHIVE_DIR
                 PI_ARCHIVE_CATALOG PI_BACKUP_DIR PI_B2_REMOTE PI_TARGETS_DIR PI_ASIAIR_DIR
-                PI_LIVE_STACK_DIR PI_PROCESS_DEFAULTS PI_ASIAIR_URL PI_ASIAIR_LINK PI_PROJECT)
+                PI_LIVE_STACK_DIR PI_PROCESS_DEFAULTS PI_ASIAIR_URL PI_ASIAIR_LINK PI_PROJECT
+                PI_DUO_BANDWIDTH)
   local -A env_set=()
   for v in "${vars[@]}"; do [[ -n ${!v+x} ]] && env_set[$v]=${!v}; done
   # shellcheck source=/dev/null
@@ -76,6 +80,18 @@ pis_die() { echo "error: $*" >&2; exit 1; }
 # pis_need_value "$@" — inside an option loop: the option in $1 must be followed by a value.
 pis_need_value() { (($# >= 2)) || pis_die "option $1 needs a value"; }
 
+# pis_duo_bandwidth — set ha_width and oiii_width from PI_DUO_BANDWIDTH, or both to nothing
+# (PixInsight's own default) when it isn't set.
+# shellcheck disable=SC2034  # used by the scripts that source this file
+pis_duo_bandwidth() {
+  local n='([0-9]+(\.[0-9]+)?)'
+  ha_width="" oiii_width=""
+  [[ -n ${PI_DUO_BANDWIDTH:-} ]] || return 0
+  [[ $PI_DUO_BANDWIDTH =~ ^\ *$n\ +$n\ *$ ]] \
+    || pis_die "PI_DUO_BANDWIDTH: two bandwidths in nm, Ha then OIII, such as \"15 35\", not $PI_DUO_BANDWIDTH"
+  ha_width=${BASH_REMATCH[1]} oiii_width=${BASH_REMATCH[3]}
+}
+
 # pis_project — check PI_PROJECT, the PixInsight project the project scripts work on, and set
 # PI_PROJECT to its full path without a trailing slash.
 pis_project() {
@@ -89,6 +105,149 @@ pis_project() {
 # pis_project_views — the identifiers of the images (main views) in PI_PROJECT, one a line.
 pis_project_views() {
   grep -o '<MainView id="[^"]*"' "$PI_PROJECT/project.xosm" | sed 's/^<MainView id="//; s/"$//'
+}
+
+# pis_project_check — before a project script starts: its path can be used, and no earlier run left
+# the project moved aside.
+pis_project_check() {
+  local old
+  [[ $PI_PROJECT != *'"'* ]] || pis_die "the project's path has a \" in it, which PixInsight's commands can't take"
+  old=$(dirname "$PI_PROJECT")/.$(basename "$PI_PROJECT" .pxiproject).pyx-old.pxiproject
+  [[ ! -e $old ]] || pis_die "an earlier run left $old: look in it, and remove it or put it back"
+}
+
+# pis_project_room [BYTES] — 0 when the project's drive has room for a new copy of it with
+# BYTES more in it; otherwise 1, with the reason in room_error.
+pis_project_room() {
+  local size free need
+  size=$(du -sb "$PI_PROJECT" | cut -f1)
+  free=$(df -B1 --output=avail "$(dirname "$PI_PROJECT")" | tail -1 | tr -d ' ')
+  need=$((size + size / 10 + ${1:-0} + 100 * 1024 * 1024))
+  ((free < need)) || return 0
+  room_error="not enough room beside the project: saving it needs about $((need / 1048576)) MiB free on its drive ($((free / 1048576)) MiB are)"
+  return 1
+}
+
+# pis_project_open_note — say so when PixInsight is open.
+pis_project_open_note() {
+  local slot
+  slot=$(pis_find_slot)
+  [[ -n $slot ]] || return 0
+  echo "Note: PixInsight is open (slot $slot). If this project is open in it, close it without saving" >&2
+  echo "      before this saves the project, then open it again; saving it there would undo this." >&2
+}
+
+# pis_project_job DIR TIMEOUT_S ADD_JSON CORRECT_JSON [KEY VALUE]... — run pjsr/correct.js (which
+# describes ADD, CORRECT and the keys) on PI_PROJECT in a hidden PixInsight, with DIR for its
+# files. The project is saved beside the old one, and takes its place only when the job went
+# well and every image is in it; otherwise the project is left as it was. Prints what was done.
+# Returns 0 ok, 3 when the project was not changed, with the reason in project_error. The job's
+# result is DIR/project.json.
+pis_project_job() {
+  local dir=$1 timeout=$2 add=$3 correct=$4 parent name new old id n i cfg result by job
+  shift 4
+  project_error=""
+  parent=$(dirname "$PI_PROJECT") name=$(basename "$PI_PROJECT" .pxiproject)
+  new=$parent/.$name.pyx-new.pxiproject old=$parent/.$name.pyx-old.pxiproject
+  result=$dir/project.json
+  by=$(basename "$0")
+  job=$dir/pyx-${by%.sh}.js   # an image's history names it, for the ImageSolver step
+  rm -rf -- "$new"   # left by a run that was stopped
+  project_new=$new   # for the caller's exit trap: pis_project_cleanup
+  cfg=$(printf '#engine v8\n%s\nCFG.add = %s;\nCFG.correct = %s;\n' \
+    "$(pis_cfg_line "$@" runBy "pyx, $by" resultPath "$result" progressPath "$dir/project-progress")" "$add" "$correct")
+  { echo "$cfg"; cat "$PIS_ROOT/pjsr/open-images.js"; } >"$dir/open.js"
+  { echo "$cfg"; cat "$PIS_ROOT/pjsr/slot1-databases.js" "$PIS_ROOT/pjsr/ha-removal.js" "$PIS_ROOT/pjsr/background.js" \
+      "$PIS_ROOT/pjsr/correct.js"; } >"$job"
+  n=$(python3 -I -c 'import json, sys; print(len(json.loads(sys.argv[1])))' "$add")
+  # PixInsight's own commands: load the project, run the job, save it as a new copy. The copy is
+  # saved even when the job fails (a command script can't stop part way); it is then thrown away.
+  { printf 'project load "%s"\n' "$PI_PROJECT"
+    ((n == 0)) || printf 'run "%s"\n' "$dir/open.js"
+    for ((i = 0; i < n; i++)); do echo "duplicate -i=pyx_new_$i pyx_src_$i"; done
+    printf 'run "%s"\nproject save "%s"\n' "$job" "$new"; } >"$dir/project.scp"
+  if ! pis_run_pjsr "$dir/project.scp" "$result" "$timeout" "" "$dir/project.log" "$dir/project-progress"; then
+    project_error="PixInsight gave no result"
+  elif ! pis_project_report "$result"; then
+    project_error=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("error"))' "$result")
+  else
+    while IFS= read -r id; do
+      [[ -f $new/project.xosm ]] && grep -q "<MainView id=\"$id\"" "$new/project.xosm" \
+        || project_error="PixInsight didn't save the project"
+    done < <({ pis_project_views; python3 -I -c '
+import json, sys
+for a in json.load(open(sys.argv[1]))["added"]: print(a["id"])' "$result"; })
+  fi
+  if [[ -z $project_error ]]; then
+    if mv -- "$PI_PROJECT" "$old"; then
+      if mv -- "$new" "$PI_PROJECT"; then rm -rf -- "$old"
+      else mv -- "$old" "$PI_PROJECT"; project_error="could not put the new copy in place"; fi
+    else project_error="could not move the old copy aside"; fi
+  fi
+  pis_project_cleanup
+  [[ -z $project_error ]] || return 3
+}
+project_new=""
+pis_project_cleanup() { [[ -z $project_new || ! -d $project_new ]] || rm -rf -- "$project_new"; }
+
+# pis_project_report RESULT — print what pjsr/correct.js did; 1 when it failed.
+pis_project_report() {
+  python3 -I - "$1" <<'PY'
+import json, os, sys
+r = json.load(open(sys.argv[1]))
+def console(log):
+    print("PixInsight's console, last lines:\n" + log, file=sys.stderr)
+if not r.get("ok"):
+    print(f"error: {r.get('error')}", file=sys.stderr)
+    if r.get("log"):
+        console(r["log"])
+    sys.exit(1)
+for a in r["added"]:
+    print(f"  {a['id']}: added from {os.path.basename(a['path'])}")
+for s in r["steps"]:
+    extra = f" ({', '.join(s['filters'])}; catalog {s.get('catalog')})" if s.get("filters") else ""
+    print(f"  {s['view']}: {s['name']}, {s['seconds']:.0f} s{extra}")
+    for name, c in s.get("ha", {}).items():
+        print(f"    {name}: weight {c['weight']:.3f}, {c['strength']:.0f}% of it applied, {c['applied']:.3f}; middle half of the "
+              f"{c['tiles']} areas measured: {c['low']:.2f} to {c['high']:.2f}")
+        chosen = c.get("chosen")
+        if chosen:
+            print(f"      {c['strength']:.0f}% is " + ("all of it: it leaves no dark hole in bright nebula"
+                  if c["strength"] == 100 else "the least pyx applies" if chosen["holes"] else
+                  "the most that leaves no dark hole in bright nebula"))
+            left = []
+            if chosen["spots"]:
+                left.append(f"{chosen['spots']} dark spot{'s' * (chosen['spots'] > 1)} in faint nebula, "
+                            f"{100 * chosen['area']:.2f}% of the image")
+            if chosen["stars"]:
+                left.append(f"{chosen['stars']} bright red star{'s' * (chosen['stars'] > 1)} gone dark")
+            if left:
+                print("      ignored: " + "; ".join(left))
+            if chosen["holes"]:
+                print(f"    warning: {name} still has {chosen['holes']} dark hole{'s' * (chosen['holes'] > 1)} in "
+                      "bright nebula; look at it, and give a lower strength if it shows", file=sys.stderr)
+        if c["wide"]:
+            print(f"    warning: {name}'s weights differ a lot over the image (OIII along with the Ha, or uneven "
+                  "dust), so no single one is right for all of it", file=sys.stderr)
+    for c in s.get("mgc", []):
+        print(f"    {c['channel']} ({c['filter']}): scale factor {c['scale']:.3f}, "
+              f"correlation with MARS {c['correlation']:.3f}")
+    if s.get("skipped"):
+        print(f"    skipped: {s['skipped']}")
+    if s.get("spcc"):
+        c = s["spcc"]
+        def levels(a): return " / ".join(f"{1e6 * v:.0f}" for v in a)
+        print(f"    white reference: {c['white']}; factors red / green / blue: {' / '.join(c['factors'])}")
+        print(f"    background: {c['size']} x {c['size']} pixels at x {c['x']}, y {c['y']}; red / green / blue, in "
+              f"millionths: {levels(c['before'])} before, {levels(c['after'])} after")
+    for w in s.get("warnings", []):
+        print(f"    warning: {w}", file=sys.stderr)
+if r.get("gaia"):
+    print(f"  Gaia databases, as in the usual PixInsight: {', '.join(r['gaia'])}")
+for f in r["failed"]:
+    print(f"failed: {f['error']}; {f['view']} is left without the corrections", file=sys.stderr)
+    console(f["log"])
+PY
 }
 
 pis_require() {

@@ -16,8 +16,10 @@ Usage:
 MODEL is a JSON file; when it doesn't exist yet the seed values of timings.example.json (in
 the repository) are used, and learn creates it. Each step is a rate: seconds per light
 frame of 9 megapixels (scaled by the frames' pixel count), plus seconds per master light
-(autocrop, astrometric solution, writing) and per run (PixInsight start-up, loading, the
-gaps between steps). A step is learned with an exponentially weighted moving average
+(autocrop, astrometric solution, writing), per gradient correction (pi-wbpp.sh --gradient, one
+per master light) and per run (PixInsight start-up, loading, the
+gaps between steps). The drizzle integration and the time per master depend on the drizzle
+scale, so each scale (pi-wbpp.sh --drizzle: 2, 1 or none) has its own. A step is learned with an exponentially weighted moving average
 (ALPHA), so recent runs count most; a step's first sample replaces the seed value.
 """
 
@@ -50,13 +52,19 @@ FRAME_STEPS = [
     ("integration", "Integration"),
     ("drizzle", "Drizzle integration"),
 ]
-OTHER_STEPS = [("per_master", "Per master light"), ("per_run", "Per run")]
+# The steps whose time depends on the drizzle scale: {scale: {step: its name in the model}}, with
+# the plain names for scale 2.
+BY_SCALE = {2: {}, 1: {"drizzle": "drizzle_1x", "per_master": "per_master_1x"},
+            0: {"per_master": "per_master_no_drizzle"}}
+OTHER_STEPS = [("ln_gradient", "Gradient correction"), ("per_master", "Per master light"), ("per_run", "Per run")]
+GRADIENT_FAILED = "Gradient correction of the local normalization reference image not applied"
 NAMES = dict(FRAME_STEPS + OTHER_STEPS)
 
 STAMP = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] ?(.*)$")
 MARKER = re.compile(r"^\* (Begin|End) (.*?)\.?\s*$")
 GROUP = re.compile(r"^Group of (\d+) \w+ frames \((\d+) active\)")
 SIZE = re.compile(r"^SIZE\s*:\s*(\d+)x(\d+)")
+SCALE = re.compile(r"^DI\.scale = ([\d.]+);")
 TOTAL = re.compile(r"^\* Weighted Batch Preprocessing: ([\d:.]+)(?: s)?\s*$")
 CACHED = re.compile(r"is cached|are cached|cache is valid|cached result|Using cached measurements"
                     r"|has cached data")
@@ -65,6 +73,7 @@ CACHED = re.compile(r"is cached|are cached|cache is valid|cached result|Using ca
 def phase_of(name):
     n = name.lower()
     for key, step in (("drizzle integration", "drizzle"),
+                      ("gradient correction of the local normalization", "ln_gradient"),
                       ("local normalization reference", "ln_reference"),
                       ("local normalization", "local_normalization"),
                       ("integration of light", "integration"),
@@ -92,7 +101,8 @@ def parse_log(path):
                 lines.append((t, m.group(2)))
     if not lines:
         raise ValueError("not a WBPP log: " + path)
-    out = {"pixinsight": None, "wbpp": None, "width": None, "height": None, "total": None}
+    out = {"pixinsight": None, "wbpp": None, "width": None, "height": None, "total": None,
+           "drizzle_scale": 0}
     markers = []        # [time, "Begin"|"End", phase, line index, frames]
     for i, (t, text) in enumerate(lines):
         if out["pixinsight"] is None and (m := re.match(r"PixInsight Core (\S+)", text)):
@@ -101,6 +111,8 @@ def parse_log(path):
             out["wbpp"] = m.group(1)
         if out["width"] is None and (m := SIZE.match(text)):
             out["width"], out["height"] = int(m.group(1)), int(m.group(2))
+        if m := SCALE.match(text):
+            out["drizzle_scale"] = int(float(m.group(1)))
         if m := TOTAL.match(text):
             secs = 0.0
             for part in m.group(1).split(":"):
@@ -166,6 +178,8 @@ def parse_log(path):
                          if m[1] == "Begin" and m[2] == "integration" and j not in nested)
     out["steps"] = {ph: {"seconds": round(s, 1), "frames": frames.get(ph, out["lights"])}
                     for ph, s in steps.items()}
+    out["gradients"] = sum(1 for m in markers if m[1] == "Begin" and m[2] == "ln_gradient")
+    out["gradient_failed"] = any(GRADIENT_FAILED in text for _, text in lines)
     out["cached"] = sorted(cached)
     return out
 
@@ -187,13 +201,24 @@ def save_model(path, model):
     os.replace(tmp, path)
 
 
+def key_of(step, drizzle_scale):
+    """The name in the model of a step at a drizzle scale (2, 1, or 0 for no drizzle)."""
+    return BY_SCALE.get(drizzle_scale, {}).get(step, step)
+
+
 def predict(model, counts):
-    """{step: seconds} from counts {step: frames}, 'masters', 'megapixels'."""
+    """{step: seconds} from counts {step: frames}, 'masters', 'megapixels', 'drizzle_scale'."""
     scale = counts["megapixels"] / model.get("reference_megapixels", REFERENCE_MP)
-    s = model["steps"]
-    out = {k: s[k]["value"] * counts.get(k, 0) * scale for k, _ in FRAME_STEPS if counts.get(k)}
-    out["per_master"] = s["per_master"]["value"] * counts.get("masters", 0)
-    out["per_run"] = s["per_run"]["value"]
+    seed = load_model(SEED)["steps"]
+
+    def value(step):                    # a model saved before a step was known has no value
+        key = key_of(step, counts.get("drizzle_scale", 2))
+        return (model["steps"].get(key) or seed[key])["value"]
+    out = {k: value(k) * counts.get(k, 0) * scale for k, _ in FRAME_STEPS if counts.get(k)}
+    if counts.get("gradients"):
+        out["ln_gradient"] = value("ln_gradient") * counts["gradients"]
+    out["per_master"] = value("per_master") * counts.get("masters", 0)
+    out["per_run"] = value("per_run")
     return out
 
 
@@ -208,6 +233,8 @@ def fmt(secs):
 def estimate(model_path, loaded_path, start=None, verbose=False):
     model = load_model(model_path)
     r = json.load(open(loaded_path))
+    if not r.get("ok", True):         # the files did not load
+        return None
     lights = [g for g in r["groups"] if g["type"] == "light" and not g["master"]]
     if not lights:
         return None
@@ -222,7 +249,9 @@ def estimate(model_path, loaded_path, start=None, verbose=False):
               "debayer": sum(g["frames"] for g in lights if g.get("cfa", True)),
               "ln_reference": n if ln else 0, "local_normalization": n if ln else 0,
               "drizzle": sum(p["frames"] for p in post if p.get("drizzle")),
-              "masters": len(post) or 1, "megapixels": mp}
+              "masters": len(post) or 1, "megapixels": mp,
+              "gradients": (len(post) or 1) if est.get("gradient") else 0,
+              "drizzle_scale": est.get("drizzleScale", 2)}
     parts = predict(model, counts)
     total = sum(parts.values())
     learned = sum(1 for v in model["steps"].values() if v.get("samples"))
@@ -260,6 +289,12 @@ def learn(model_path, log_path, wall=None, result_path=None):
     # a failed step (often the astrometric solution) leaves the finish short
     if finish is not None and run["masters"] and "finish" not in run["cached"] and not failed:
         measured["per_master"] = finish / run["masters"]
+    gradient = run["steps"].get("ln_gradient", {}).get("seconds")
+    if gradient and run["gradients"] and "ln_gradient" not in run["cached"] and not run["gradient_failed"]:
+        measured["ln_gradient"] = gradient / run["gradients"]
+    # A log WBPP wrote without the drizzle settings (cut short, or an older one) is taken as 2x.
+    drizzle_scale = run["drizzle_scale"] or (2 if "drizzle" in run["steps"] else 0)
+    key = {k: key_of(k, drizzle_scale) for k in dict(FRAME_STEPS + OTHER_STEPS)}
     if wall is not None:
         measured["per_run"] = max(0.0, run["steps"].get("overhead", {}).get("seconds", 0) + wall - run["total"])
 
@@ -276,11 +311,12 @@ def learn(model_path, log_path, wall=None, result_path=None):
     learned_steps = {k: v for k, v in model["steps"].items() if v.get("samples")}
     if learned_steps and not fast:
         counts = {k: run["steps"][k]["frames"] for k in measured if k in dict(FRAME_STEPS)}
-        counts.update(masters=run["masters"], megapixels=mp)
-        want = sum(v for k, v in predict(model, counts).items() if k in measured and k in learned_steps)
+        counts.update(masters=run["masters"], gradients=run["gradients"], megapixels=mp,
+                      drizzle_scale=drizzle_scale)
+        want = sum(v for k, v in predict(model, counts).items() if k in measured and key[k] in learned_steps)
         got = sum(run["steps"][k]["seconds"] if k in dict(FRAME_STEPS) else
-                  (finish if k == "per_master" else measured[k])
-                  for k in measured if k in learned_steps)
+                  (finish if k == "per_master" else gradient if k == "ln_gradient" else measured[k])
+                  for k in measured if key[k] in learned_steps)
         if want > 0 and not (1 / OUTLIER <= got / want <= OUTLIER):
             print(f"timings: not learned, the run took {fmt(got)} against {fmt(want)} expected "
                   f"(--no-learn skips a run like this)", file=sys.stderr)
@@ -288,7 +324,7 @@ def learn(model_path, log_path, wall=None, result_path=None):
 
     alpha = ALPHA_FAST if fast else ALPHA
     for k, value in measured.items():
-        s = model["steps"].setdefault(k, {"value": value, "samples": 0})
+        s = model["steps"].setdefault(key[k], {"value": value, "samples": 0})
         if s.get("samples") and not fast and s["value"] > 0 and not (1 / OUTLIER <= value / s["value"] <= OUTLIER):
             notes.append(f"{NAMES[k]} not learned ({value:.3g} against {s['value']:.3g})")
             continue
@@ -303,6 +339,7 @@ def learn(model_path, log_path, wall=None, result_path=None):
     model.setdefault("history", []).append({
         "log": os.path.basename(log_path), "pixinsight": new[0], "wbpp": new[1],
         "lights": run["lights"], "megapixels": round(mp, 2), "masters": run["masters"],
+        "drizzle_scale": drizzle_scale,
         "wbpp_seconds": run["total"], "wall_seconds": wall,
         "steps": {k: v["seconds"] for k, v in run["steps"].items()}})
     model["history"] = model["history"][-HISTORY:]

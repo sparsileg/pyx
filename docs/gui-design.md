@@ -80,6 +80,10 @@ One hint per line. A few examples:
 #gui option --backup-dir fill=default      # starts filled in with its default (below), not a hint
 #gui option --no-check fresh               # starts empty every time (overrides, one-off actions)
 #gui option --no-stack invert "label=Also copy to the live stack"   # Yes by default; No gives --no-stack
+#gui option --ha-strength needs=--ha-removal   # shown only while that switch says Yes (needs=--a,--b:
+                                           # all of them), or when it has a value; No clears it
+#gui option --narrowband ask               # with a view argument: a Yes/No under the image, to be
+                                           # answered again whenever another image is chosen
 #gui option --backup-dir default=$PI_BACKUP_DIR
                                            # the default shown in the field; $PI_X: the setting's
                                            # value; "a|b": a, or b if a is empty
@@ -94,6 +98,7 @@ One hint per line. A few examples:
 #gui project PROJECT                       # the argument naming the project
 #gui pxproject                             # it works on the PixInsight project chosen at
                                            # the top of the page (PI_PROJECT)
+#gui pxproject --to-project                # the same, only when this option is given
 #gui arg VIEW view                         # an image in that project: a dropdown of the
                                            # project's images (options taking a value too)
 #gui nocwd                                 # it doesn't matter where it runs (its folder
@@ -182,12 +187,15 @@ by this rule. The scripts' own locks stay as a second guard for anything run fro
 
 ### The PixInsight project
 
-Scripts that work inside a PixInsight project (`#gui pxproject`, such as `pi-correct.sh`) don't
+Scripts that work inside a PixInsight project (`#gui pxproject`, such as `pi-mgc.sh`) don't
 take its path: the page has one PixInsight project, chosen with the **Project** button in the top
 bar and kept in `~/.config/pyx/project`, where the scripts read it too (`PI_PROJECT` in the
 environment wins over it; the config file's is used when none is chosen). Their forms show it and take only image
-identifiers, with the project's images offered. A job is given the project as it was when it
-started, and only one job at a time runs on a PixInsight project.
+identifiers, with the project's images offered; the list is read again when a job ends, when such a form
+is opened and when you come back to the page, so it follows what PixInsight saves. A job is given the project as it was when it
+started, and only one job at a time runs on a PixInsight project. A script that works on it only
+with an option (`#gui pxproject --to-project`, in `pi-wbpp.sh`) needs a project chosen only when
+that option is on, and keeps to one job at a time on its imaging project as well.
 
 ## How it's built
 
