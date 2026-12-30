@@ -19,6 +19,7 @@ if not.
 | [`bin/pi-reject-subframes.sh`](bin/pi-reject-subframes.sh) | Calibrates each session's lights into a work folder, measures them with SubframeSelector and lists the clearly bad frames in the session's `analysis/rejected_FILTER.txt`. |
 | [`bin/pi-wbpp.sh`](bin/pi-wbpp.sh) | Runs WBPP headless on a session or project, leaving out the rejected frames; WBPP does the weighting. Can correct gradients with the MARS sky survey (`--gradient`), and put the masters in the chosen PixInsight project (`--to-project`). Estimates how long the run will take, and learns from each run. |
 | [`bin/pi-mgc.sh`](bin/pi-mgc.sh) | Corrects an image's gradients and colours: runs ImageSolver, BlurXTerminator (correct only), Ha removal (dual-band, if asked for), SpectrophotometricFluxCalibration, MultiscaleGradientCorrection, then SpectrophotometricColorCalibration, each optional, on an image in the chosen PixInsight project, named by its identifier, and saves the project with the steps in the image's history. |
+| [`bin/pi-sharpen.sh`](bin/pi-sharpen.sh) | Sharpens an image in the chosen PixInsight project with BlurXTerminator: tries settings on copies of the image in memory, measures each result, and runs it once with the ones that suit that image. |
 | [`bin/pi-process-history.sh`](bin/pi-process-history.sh) | Writes a project's processing history as readable text, `processing-history.md`, from the process icon files (`.xpsm`) saved in it: each image's steps in order, with their masks and the settings changed from PixInsight's defaults. |
 | [`bin/pi-archive.sh`](bin/pi-archive.sh) | Checks that a finished project is ready to archive (results folders looked through, final images and processing history saved), then compresses it (each session folder and `.xisf` file in its own tested 7z, the rest as it is), copies it to the backup drive and/or uploads it to B2, and deletes its work copy. |
 | [`bin/pi-restore-archive.sh`](bin/pi-restore-archive.sh) | Restores a project, or some of its sessions and files, from the backup drive, B2 or a work copy, checking every file against the manifest before and after. |
@@ -175,6 +176,39 @@ patch of dark sky with few stars, which the script finds; it prints where, the p
 and after, and the colour factors. The white reference is Average Spiral Galaxy, or Photon Flux with
 `--narrowband`, and the filters are SPFC's. The image then gets a linked stretch on screen; its data
 stay linear. `--no-spcc` leaves both out. An image that isn't in colour is left as it is.
+
+### pi-sharpen.sh
+
+Sharpens an image with BlurXTerminator, with settings found for that image. Run it on the linear image
+with its stars in, after `pi-mgc.sh` and before noise reduction, star removal and the stretch:
+
+```
+pi-sharpen.sh ircut                    # find the settings, sharpen with them, save the project
+pi-sharpen.sh --report-only ircut      # only find and print them; nothing is saved
+pi-sharpen.sh --min-star 1.8 ircut     # leave the stars a little larger
+pi-sharpen.sh --stars 0.5 ircut        # this Sharpen Stars; the other two are found
+pi-sharpen.sh --cluster M37            # a star cluster: Sharpen Stars 0.25 at most
+```
+
+It runs BlurXTerminator on copies of the image in memory, one setting changed at a time, and measures
+each result. Adjust Star Halos goes down from 0 while each step of 0.1 takes out at least 1% of the
+light around the bright stars. Sharpen Stars is the most that leaves the stars no smaller than
+`--min-star` (their FWHM: 1.4, 1.5, 1.8 or 2.0 pixels; default 1.5). Sharpen Nonstellar goes up from
+0.3 while each step adds at least a tenth to the nebula detail. A trial that makes a dark ring around
+a star, in any channel, or raises the sky's noise by over 5% is rejected. If nothing passes, the project
+stays as it was.
+
+It prints every trial with its figures and why it was passed over. The image's history gets one
+BlurXTerminator step, with the chosen settings. `--stars`, `--halos` and `--nebula` give a setting
+yourself. It takes about ten trials: some three minutes for a 2900 x 2850 colour image on an RTX 3050.
+
+It stops on an image that looks stretched or that BlurXTerminator has sharpened already (correct
+only doesn't count). The limits were set on two images of one nebula, so look at the result on other kinds of
+target, star clusters above all.
+
+The trials copy only the image. Saving is another matter: PixInsight can save only a whole project, so,
+as with `pi-mgc.sh`, the project is saved as a new copy that then replaces the old one, and its drive needs
+the room. `--report-only` saves nothing and needs none.
 
 ### pi-process-history.sh
 

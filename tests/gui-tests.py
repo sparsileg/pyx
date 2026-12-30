@@ -104,6 +104,12 @@ def parsing(work):
     sl.shown_defaults(prep, {"PI_DUO_BANDWIDTH": "15 35"})
     check("the bandwidth field shows the config's", ha["--bandwidth"]["shown"] == "15 35", ha["--bandwidth"])
 
+    sh = by["pi-sharpen.sh"]
+    so = {o["long"]: o for o in sh["options"]}
+    check("Sharpening's form", sh["title"] == "Sharpening" and so["--cluster"].get("ask")
+          and so["--min-star"]["choices"] == ["1.4", "1.5", "1.8", "2.0"]
+          and all(so[o].get("fresh") for o in ("--stars", "--halos", "--nebula", "--report-only")), so["--min-star"])
+
     sc = by["pi-new-session.sh"]
     p = sl.split_command(sc, ["-T", "-20", "--exposure=300", "P", "duo", "--bogus"])
     check("split: negative values, --x=v, unknown",

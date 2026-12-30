@@ -1,11 +1,12 @@
 // correct.js — body of the PixInsight (PJSR) script that works on the images of a PixInsight
-// project, run by bin/pi-mgc.sh and bin/pi-wbpp.sh in a PixInsight that has the project
+// project, run by bin/pi-mgc.sh, bin/pi-sharpen.sh and bin/pi-wbpp.sh in a PixInsight that has the project
 // loaded (see pis_project_job in lib/pi-common.sh). Not runnable on its own: the wrapper
 // prepends "#engine v8", slot1-databases.js (configureGaia, provideMARS), ha-removal.js,
-// background.js and a line defining CFG:
+// background.js, sharpen.js and a line defining CFG:
 //   var CFG = { add: [{ id, path, narrowband }], correct: [{ view, narrowband }], correctAdded,
 //               keepGoing, solve, bxt, haRemoval, haStrength, spfc, haWidth, oiiiWidth,
-//               mgc, mgcScale, spcc, runBy, resultPath, progressPath };
+//               mgc, mgcScale, spcc, sharpen, cluster, minStar, stars, halos, nebula,
+//               reportOnly, runBy, resultPath, progressPath };
 //   add           image files to put in the project, each as a clone named id (or id1, id2...
 //                 when the project has an image of that name); open-images.js has opened them
 //   correct       images of the project to run the steps on; correctAdded: the added ones too
@@ -13,7 +14,8 @@
 //                 the first failure ends the job
 // The steps, in this order: ImageSolver, BlurXTerminator (correct only), Ha removal (dual-band
 // images only), SpectrophotometricFluxCalibration, MultiscaleGradientCorrection and
-// SpectrophotometricColorCalibration with a linked stretch on screen. It writes a JSON
+// SpectrophotometricColorCalibration with a linked stretch on screen; or, on its own, sharpening
+// with BlurXTerminator (reportOnly: the search for its settings only). It writes a JSON
 // result to CFG.resultPath. The wrapper saves the project only when the result says ok, so a failure
 // leaves the project as it was.
 
@@ -269,6 +271,86 @@ function calibrateColour(w, narrowband) {
    return { spcc: patch };
 }
 
+// An image as sharpen.js takes it.
+function channels(image) {
+   var data = [], rect = new Rect(0, 0, image.width, image.height);
+   for (var c = 0; c < image.numberOfNominalChannels; ++c) {
+      var a = new Float32Array(image.width * image.height);
+      image.getSamples(a, rect, c);
+      data.push(a);
+   }
+   return { w: image.width, h: image.height, data: data };
+}
+
+// Whether BlurXTerminator has sharpened the image already, by its history.
+function sharpenedBefore(v) {
+   function has(steps, n) {
+      for (var i = 0; i < n; ++i) {
+         var p = steps.at(i);
+         if (p.processId() == "BlurXTerminator" && !p.correct_only) return true;
+      }
+      return false;
+   }
+   return has(v.initialProcessing, v.initialProcessing.length)
+       || has(v.processing, Math.min(v.historyIndex, v.processing.length));
+}
+
+// Sharpen with BlurXTerminator, with the settings that suit the image (sharpen.js). They are tried
+// on copies of the image in memory; the image itself gets one run, with the settings chosen.
+function sharpen(w) {
+   var v = w.mainView, image = v.image;
+   for (var c = 0; c < image.numberOfNominalChannels; ++c)
+      if (image.median(new Rect, c, c) > 0.15) throw new Error("the image looks stretched; it must be linear");
+   if (sharpenedBefore(v)) throw new Error("BlurXTerminator has sharpened this image already: undo that first");
+   var want = { floor: parseFloat(CFG.minStar), cluster: CFG.cluster };
+   ["stars", "halos", "nebula"].forEach(function (k) { if (CFG[k]) want[k] = parseFloat(CFG[k]); });
+   var all = want.stars !== undefined && want.halos !== undefined && want.nebula !== undefined;
+
+   progress(5, v.id + ": measuring its stars and sky");
+   var P = shPrepare(channels(image)), count = 0;
+   var auto = P.tileStars >= SH_PSF_STARS || !(P.fwhm > 0);
+   function process(s) {
+      var B = new BlurXTerminator;
+      B.correct_only = false;
+      B.sharpen_stars = s.stars;
+      B.adjust_star_halos = s.halos;
+      B.sharpen_nonstellar = s.nebula;
+      B.auto_nonstellar_psf = auto;
+      if (!auto) B.nonstellar_diameter = Math.min(8, P.fwhm);
+      return B;
+   }
+   function trial(s) {
+      progress(8 + 77 * Math.min(1, count++ / 16), v.id + ": trial " + count + ", stars " + s.stars + ", halos " + s.halos + ", nebula " + s.nebula);
+      var t = new ImageWindow(image.width, image.height, image.numberOfNominalChannels, 32, true, image.numberOfNominalChannels == 3, "pyx_trial");
+      try {
+         t.mainView.beginProcess(UndoFlag.NoSwapFile);
+         t.mainView.image.assign(image);
+         t.mainView.endProcess();
+         if (!process(s).executeOn(t.mainView, false)) throw new Error("BlurXTerminator failed");
+         return channels(t.mainView.image);
+      } finally {
+         t.forceClose();
+      }
+   }
+   var few = P.fit.length < SH_MIN_STARS || P.sky.length < 3;
+   var found = all && few ? { stars: want.stars, halos: want.halos, nebula: want.nebula, trials: [], warnings: ["too few stars or too little sky to measure"] }
+                          : shSearch(P, trial, want);
+   if (!CFG.reportOnly) {
+      progress(88, v.id + ": sharpening");
+      if (!process(found).executeOn(v)) throw new Error("BlurXTerminator failed");
+   }
+   delete found.measured;
+   found.before = { fwhm: P.fwhm, haze: P.haze };
+   found.floor = want.floor;
+   found.given = ["stars", "halos", "nebula"].filter(function (k) { return want[k] !== undefined; });
+   found.psf = auto ? "automatic" : Math.min(8, P.fwhm).toFixed(2) + " pixels, as measured";
+   found.tileStars = P.tileStars;
+   found.applied = !CFG.reportOnly;
+   var warnings = found.warnings;
+   delete found.warnings;
+   return { sharpen: found, warnings: warnings };
+}
+
 var STEPS = [];
 if (CFG.solve) STEPS.push({ name: "ImageSolver", run: solve });
 if (CFG.bxt) STEPS.push({ name: "BlurXTerminator, correct only", run: correctBlur });
@@ -276,6 +358,7 @@ if (CFG.haRemoval) STEPS.push({ name: "Ha removal", run: removeHa });
 if (CFG.spfc) STEPS.push({ name: "SpectrophotometricFluxCalibration", run: calibrateFlux });
 if (CFG.mgc) STEPS.push({ name: "MultiscaleGradientCorrection", run: correctGradients });
 if (CFG.spcc) STEPS.push({ name: "SpectrophotometricColorCalibration", run: calibrateColour });
+if (CFG.sharpen) STEPS.push({ name: "Sharpening", run: sharpen });
 
 // Run the steps on a view. A step that fails throws, with everything done to the view undone.
 function correct(target, res, tick) {
@@ -288,6 +371,7 @@ function correct(target, res, tick) {
       try {
          var done = step.run(w, target.narrowband);
       } catch (e) {
+         if (e.trials) res.trials = e.trials;
          var n = v.historyIndex - start;
          if (n > 0) w.undo(n);
          res.steps = res.steps.filter(function (s) { return s.view != target.view; });
@@ -333,7 +417,7 @@ function main() {
             console.beginLog();
          }
       });
-      progress(92, "saving the project");
+      progress(92, CFG.reportOnly ? "done" : "saving the project");
       res.ok = true;
    } catch (e) {
       res.error = messageOf(e);

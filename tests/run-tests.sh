@@ -299,6 +299,18 @@ check "mgc: every step off" 1 "nothing to do" -- "$mgc" -n --no-solve --no-bxt -
 check "mgc: bad --ha-strength" 1 "from 1 to 100, not 0" -- "$mgc" -n --narrowband --ha-removal --ha-strength 0 duo
 check "ha-removal.js: weights of made images" 0 "a weight of 1 or more" -- node "$here/ha-removal-tests.js"
 check "background.js: a patch of sky in made images" 0 "no data anywhere" -- node "$here/background-tests.js"
+# pi-sharpen.sh: its options, and its search on made images.
+sharpen=$here/../bin/pi-sharpen.sh
+check "sharpen: automatic by default" 0 "Would sharpen duo: Sharpen Stars automatic, Adjust Star Halos automatic, Sharpen Nonstellar automatic; stars no smaller than 1.5 pixels; then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n duo
+check "sharpen: a setting given, cluster, report only" 0 "Sharpen Stars automatic, Adjust Star Halos -0.2, .*than 1.8 pixels; star cluster; report only" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n --halos -0.2 --cluster --min-star 1.8 --report-only duo
+check "sharpen: --stars leaves --min-star out" 0 "Sharpen Stars 0.5, Adjust Star Halos automatic, Sharpen Nonstellar automatic; then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n --stars 0.5 duo
+check "sharpen: bad --min-star" 1 "--min-star: one of" -- "$sharpen" -n --min-star 1.6 duo
+check "sharpen: bad --stars" 1 "--stars: a number from 0 to 0.7, not 0.8" -- "$sharpen" -n --stars 0.8 duo
+check "sharpen: no such image" 2 "has no image nope" -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n nope
+check "sharpen.js: settings for made images" 0 "all settings given" -- node "$here/sharpen-tests.js"
 check "wbpp: bad PI_DUO_BANDWIDTH"      1 "PI_DUO_BANDWIDTH: two bandwidths" \
   -- env PI_DUO_BANDWIDTH=15 "$wb" -n --gradient
 # Needs MARS and Gaia databases with spectra, chosen in the usual PixInsight.

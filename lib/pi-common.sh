@@ -142,7 +142,7 @@ pis_project_open_note() {
 # files. The project is saved beside the old one, and takes its place only when the job went
 # well and every image is in it; otherwise the project is left as it was. Prints what was done.
 # Returns 0 ok, 3 when the project was not changed, with the reason in project_error. The job's
-# result is DIR/project.json.
+# result is DIR/project.json. With project_save=false the project is only read: not saved, not replaced.
 pis_project_job() {
   local dir=$1 timeout=$2 add=$3 correct=$4 parent name new old id n i cfg result by job
   shift 4
@@ -158,18 +158,21 @@ pis_project_job() {
     "$(pis_cfg_line "$@" runBy "pyx, $by" resultPath "$result" progressPath "$dir/project-progress")" "$add" "$correct")
   { echo "$cfg"; cat "$PIS_ROOT/pjsr/open-images.js"; } >"$dir/open.js"
   { echo "$cfg"; cat "$PIS_ROOT/pjsr/slot1-databases.js" "$PIS_ROOT/pjsr/ha-removal.js" "$PIS_ROOT/pjsr/background.js" \
-      "$PIS_ROOT/pjsr/correct.js"; } >"$job"
+      "$PIS_ROOT/pjsr/sharpen.js" "$PIS_ROOT/pjsr/correct.js"; } >"$job"
   n=$(python3 -I -c 'import json, sys; print(len(json.loads(sys.argv[1])))' "$add")
   # PixInsight's own commands: load the project, run the job, save it as a new copy. The copy is
   # saved even when the job fails (a command script can't stop part way); it is then thrown away.
   { printf 'project load "%s"\n' "$PI_PROJECT"
     ((n == 0)) || printf 'run "%s"\n' "$dir/open.js"
     for ((i = 0; i < n; i++)); do echo "duplicate -i=pyx_new_$i pyx_src_$i"; done
-    printf 'run "%s"\nproject save "%s"\n' "$job" "$new"; } >"$dir/project.scp"
+    printf 'run "%s"\n' "$job"
+    [[ $project_save == false ]] || printf 'project save "%s"\n' "$new"; } >"$dir/project.scp"
   if ! pis_run_pjsr "$dir/project.scp" "$result" "$timeout" "" "$dir/project.log" "$dir/project-progress"; then
     project_error="PixInsight gave no result"
   elif ! pis_project_report "$result"; then
     project_error=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("error"))' "$result")
+  elif [[ $project_save == false ]]; then
+    return 0
   else
     while IFS= read -r id; do
       [[ -f $new/project.xosm ]] && grep -q "<MainView id=\"$id\"" "$new/project.xosm" \
@@ -187,7 +190,7 @@ for a in json.load(open(sys.argv[1]))["added"]: print(a["id"])' "$result"; })
   pis_project_cleanup
   [[ -z $project_error ]] || return 3
 }
-project_new=""
+project_new="" project_save=true
 pis_project_cleanup() { [[ -z $project_new || ! -d $project_new ]] || rm -rf -- "$project_new"; }
 
 # pis_project_report RESULT — print what pjsr/correct.js did; 1 when it failed.
@@ -197,7 +200,18 @@ import json, os, sys
 r = json.load(open(sys.argv[1]))
 def console(log):
     print("PixInsight's console, last lines:\n" + log, file=sys.stderr)
+def trials(rows, before):
+    """The trials of a sharpening search, one a line, in the order they were run."""
+    print("    trial  stars  halos  nebula  star size  haze left  nebula detail  sky noise  ring  result")
+    for n, t in enumerate(rows, 1):
+        haze = f"{100 * t['haze'] / before['haze']:.0f}%" if before and before["haze"] else "-"
+        detail = f"{1e6 * t['detail']:.3f}" if t.get("detail") is not None else "-"
+        print(f"    {n:5}  {t['stars']:5g}  {t['halos']:5g}  {t['nebula']:6g}  {t['fwhm']:6.2f} px  {haze:>9}  {detail:>13}  "
+              f"{100 * t['noise']:+8.1f}%  {100 * t['ring']['depth']:3.0f}%  {t['verdict'] or 'passed'}")
+    print("    (star size: FWHM; nebula detail: in millionths; ring: the deepest new dark ring around a star, 100% being the limit)")
 if not r.get("ok"):
+    if r.get("trials"):
+        trials(r["trials"], None)
     print(f"error: {r.get('error')}", file=sys.stderr)
     if r.get("log"):
         console(r["log"])
@@ -229,6 +243,16 @@ for s in r["steps"]:
         if c["wide"]:
             print(f"    warning: {name}'s weights differ a lot over the image (OIII along with the Ha, or uneven "
                   "dust), so no single one is right for all of it", file=sys.stderr)
+    if s.get("sharpen"):
+        c = s["sharpen"]
+        if c["trials"]:
+            trials(c["trials"], c["before"])
+        def how(k): return " (given)" if k in c["given"] else ""
+        print(f"    {'used' if c['applied'] else 'would use'}: Sharpen Stars {c['stars']:g}{how('stars')}, Adjust Star Halos "
+              f"{c['halos']:g}{how('halos')}, Sharpen Nonstellar {c['nebula']:g}{how('nebula')}; PSF {c['psf']}")
+        best = [t for t in c["trials"] if t["verdict"] == "chosen"]
+        if best:
+            print(f"    star size {c['before']['fwhm']:.2f} to {best[0]['fwhm']:.2f} pixels")
     for c in s.get("mgc", []):
         print(f"    {c['channel']} ({c['filter']}): scale factor {c['scale']:.3f}, "
               f"correlation with MARS {c['correlation']:.3f}")
