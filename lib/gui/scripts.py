@@ -357,8 +357,8 @@ def apply_hints(script, lines):
         for f in [args["VIEW"]] + [opts[w] for w in ("--narrowband", "--bandwidth", "--object")]:
             f["target"] = True
         opts["--bandwidth"].setdefault("gui_default", "$PI_DUO_BANDWIDTH|3")   # what batch.py uses
-    if script["batch"] and not (script["target"] and "BATCH" in args):
-        raise ScriptError(f"{name}: #gui batch is for a script with #gui target and an argument BATCH")
+    if script["batch"] and not (script["pxproject"] is True and "BATCH" in args):
+        raise ScriptError(f"{name}: #gui batch is for a script with #gui pxproject and an argument BATCH")
     if script["nocwd"] and any(a.get("cwd") for a in script["args"]):
         raise ScriptError(f"{name}: #gui nocwd: an argument is cwd, so where it runs matters")
 

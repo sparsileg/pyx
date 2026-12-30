@@ -114,8 +114,8 @@ def parsing(work):
     check("target hint: the images and what they are come from the top of the page",
           all(by[n]["target"] and [f["long"] for f in by[n]["options"] if f.get("target")]
               == ["--narrowband", "--bandwidth", "--object"]
-              and [a["name"] for a in by[n]["args"] if a.get("target")] == ["VIEW"] for n in process)
-          and not by["pi-wbpp.sh"]["target"])
+              and [a["name"] for a in by[n]["args"] if a.get("target")] == ["VIEW"] for n in process[:-1])
+          and not by["pi-wbpp.sh"]["target"] and not by["pi-batch.sh"]["target"])
     check("batch hint", [n for n in by if by[n]["batch"]] == ["pi-batch.sh"])
     check("a tool can be chosen for each process that has one",
           all(any(o["long"] == "--engine" and o["choices"] for o in by[n]["options"]) for n in process[:-1]))
@@ -178,17 +178,24 @@ def batches(work, call):
     check("a project's images, with a likely type from the filter, else the name",
           [(i["id"], i["type"]) for i in images or []]
           == [("a", "dual"), ("b_duo", "broad"), ("MasterLight_ircut", "broad"), ("Image01", "")], (code, d))
-    steps = [{"process": "star-removal", "args": []}, {"process": "denoise", "args": ["--strength", "gentle"], "on": False}]
+    steps = [{"process": "star-removal", "image": "a:dual:12,30", "args": []},
+             {"process": "denoise", "image": "a_starless:dual", "object": "galaxy", "args": ["--strength", "gentle"], "on": False}]
     code, d = call("/api/batch", {"name": "", "steps": steps})
     check("a batch from the page's steps", code == 200 and os.path.isfile(d["path"])
           and [s["title"] for s in d["steps"]] == ["Star removal", "Noise reduction"]
-          and d["steps"][1]["args"] == ["--strength", "gentle"] and d["steps"][1]["on"] is False, d)
+          and d["steps"][1]["args"] == ["--strength", "gentle"] and d["steps"][1]["on"] is False
+          and [(s["image"], s["view"], s["object"]) for s in d["steps"]]
+          == [("a:dual:12,30", "a", "nebula"), ("a_starless:dual", "a_starless", "galaxy")]
+          and d["steps"][0]["makes"] == ["a_starless", "a_stars"], d)
+    for what, step in [("a step without an image", {"process": "denoise", "args": []}),
+                       ("Ha removal on a broadband image", {"process": "gradient-color", "image": "b_duo:broad", "args": ["--ha-removal"]})]:
+        check(f"{what} is refused", call("/api/batch", {"name": "", "steps": [step]})[0] == 400)
     same = call("/api/batch", {"name": "", "steps": steps})[1]
     check("the same batch is the same file", same.get("path") == d.get("path"), same)
     check("a batch shown again from its file", call("/api/batch?which=" + d["path"])[1].get("steps") == d["steps"])
     check("a batch file elsewhere is refused", call("/api/batch?which=/etc/passwd")[0] == 400)
     check("a wrong setting is refused", call("/api/batch", {"name": "", "steps": [
-        {"process": "denoise", "args": ["--strength", "huge"]}]})[0] == 400)
+        {"process": "denoise", "image": "a", "args": ["--strength", "huge"]}]})[0] == 400)
     save = {"name": "My usual", "steps": steps}
     check("a batch saved by name", call("/api/batch/save", save)[0] == 200
           and call("/api/batches")[1].get("names") == ["My usual"])

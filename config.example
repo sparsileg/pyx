@@ -55,7 +55,8 @@ PI_LIBRARY_ROOT=/path/to/AstroLibrary
 # none is chosen there. PI_PROJECT=... before a command wins over both.
 #PI_PROJECT=/path/to/target/Processing.pxiproject
 
-# pi-wbpp.sh --gradient and --correct, and pi-mgc.sh and pi-batch.sh with dual-band images: the dual-band filter's bandwidths in nm,
+# pi-wbpp.sh --gradient and --correct, and pi-mgc.sh and pi-batch.sh with dual-band
+# images: the dual-band filter's bandwidths in nm,
 # Ha (red) then OIII (green and blue), from the filter's maker (default: 3 nm for both).
 #PI_DUO_BANDWIDTH="15 35"
 

@@ -3,34 +3,30 @@
 # batch, put together and saved on pyx's page (Add to batch) or written by hand. The project is opened
 # and saved once for all of it.
 #
-# Usage: pi-batch.sh [options] BATCH VIEW...
+# Usage: pi-batch.sh [options] BATCH
 #   BATCH                  a batch saved on the page, by its name, or the path of a batch file
-#   VIEW...                the images' identifiers in the project, as in PixInsight's view list
-#                          (e.g. MasterLight_ircut). An image can say what it is itself, and so differ
-#                          from the others: VIEW:broad, VIEW:dual, or VIEW:dual:15,35 with its bandwidths
-#       --narrowband       the images are from a dual-band filter (Ha and OIII); otherwise broadband
-#       --bandwidth NM     with --narrowband: the filter's bandwidths, Ha then OIII ("15 35"), or
-#                          one for both (default: the two in PI_DUO_BANDWIDTH, see
-#                          config.example, else PixInsight's, 3)
-#       --object TYPE      what the images are of: nebula, galaxy or cluster (default nebula)
 #       --timeout S        give PixInsight up to S seconds (default: the sum of the steps' own)
 #   -n, --dry-run          check the batch, the project and the images, and say what would be done
 #   -h, --help
 #
-# Each image goes through the batch's steps in turn, each step with its own settings. A setting left
-# automatic is worked out for each image. Steps for dual-band images only, such as Ha removal, are left
-# out on broadband ones; so a batch with gradient and color correction in it needs to be told each
-# image's type, with VIEW:broad or VIEW:dual or with --narrowband for all.
+# Each step is one process on one image, with its own settings, and the steps run as they are listed, in
+# that order. Only a setting that a step leaves automatic is worked out from the image. Before anything
+# is run, every image the batch names must be in the project, or be one that an earlier step makes
+# (star removal makes IMAGE_starless and IMAGE_stars).
 #
-# If a step fails on an image, that step is undone, the image's later steps are left out, and the
-# other images go on. What worked is saved, and is in each image's history, where it can be undone.
+# If a step fails, it is undone, and the later steps on its image, or on one it would have made, are left
+# out; the steps on other images go on. What worked is saved, and is in each image's
+# history, where it can be undone.
 #
-# A batch file is JSON, and names no images:
-#   { "pyx_batch": 1, "name": "My usual", "steps": [
-#       { "process": "gradient-color", "settings": { "haRemoval": true } },
-#       { "process": "sharpen", "settings": { "minStar": 1.8 } } ] }
-# The processes, and the settings each takes, are in pjsr/processes.json. Settings left out are at
-# their defaults, and "on": false in a step leaves the step out. Saved batches are in
+# A batch file is JSON:
+#   { "pyx_batch": 2, "name": "My usual", "steps": [
+#       { "process": "gradient-color", "image": "duo:dual:15,35", "settings": { "haRemoval": true } },
+#       { "process": "sharpen", "image": "ircut:broad", "object": "galaxy", "settings": { "minStar": 1.8 } } ] }
+# An image is its identifier in the project, as in PixInsight's view list, with what it is: IMAGE:broad,
+# IMAGE:dual (from a dual-band filter, Ha and OIII), or IMAGE:dual:15,35 with the filter's bandwidths in nm
+# (without them: the two in PI_DUO_BANDWIDTH, see config.example, else PixInsight's, 3). "object" is what
+# it is of: nebula, galaxy or cluster (nebula when left out). The processes, and the settings each takes, are in
+# pjsr/processes.json. Settings left out are at their defaults, and "on": false in a step leaves the step out. Saved batches are in
 # ~/.config/pyx/batches.
 #
 # The project is the one chosen at the top of pyx's page (PI_PROJECT; see config.example). It is
@@ -44,7 +40,6 @@
 #gui order 56
 #gui pxproject
 #gui nocwd
-#gui target
 #gui batch
 #gui option --timeout "label=Timeout (s)"
 

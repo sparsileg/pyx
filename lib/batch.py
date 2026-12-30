@@ -4,8 +4,9 @@ file of several processes, into the job pjsr/core.js runs; say what it would do;
 Every process script (pis_process in pi-common.sh) and the page (gui/server.py) uses it, so all read the
 same settings: those in pjsr/processes.json.
 
-A batch is a JSON file: {"pyx_batch": 1, "name": "...", "steps": [{"process": "sharpen", "settings":
-{"stars": 0.5}, "on": true}, ...]}. It holds the settings that differ from the defaults, and no images.
+A batch is a JSON file: {"pyx_batch": 2, "name": "...", "steps": [{"process": "sharpen", "image":
+"duo:dual:15,35", "object": "nebula", "settings": {"stars": 0.5}, "on": true}, ...]}. Each step is one process on
+one image, with the settings that differ from the defaults, and the steps run in the order they are in.
 An image to work on is written VIEW, VIEW:broad, VIEW:dual or VIEW:dual:HA,OIII (bandwidths in nm)."""
 import json
 import os
@@ -119,25 +120,37 @@ def config_bandwidths():
     return bandwidths(text)
 
 
-def targets_of(args, narrowband, bandwidth, obj, typed):
-    """The images to work on. typed: each must say its type, since a step depends on it."""
+def split_image(a):
+    """An image as written: (view, "dual", "broad" or "", bandwidths or "")."""
+    view, _, rest = a.partition(":")
+    kind, _, own = rest.partition(":")
+    if not VIEW.match(view):
+        raise Problem(f"not an image identifier: {view} (letters, digits and _)")
+    if a.endswith(":") or (rest and kind not in ("dual", "broad")) or (own and kind == "broad"):
+        raise Problem(f"{a}: after the image's name, :broad, :dual or :dual:HA,OIII")
+    if own:
+        bandwidths(own, a)
+    return view, kind, own
+
+
+def target_of(a, obj, narrowband=False, widths=None):
+    """The target core.js takes for an image as written; narrowband, widths: for one that doesn't say."""
+    view, kind, own = split_image(a)
+    t = {"view": view, "narrowband": kind == "dual" or (not kind and narrowband), "object": obj}
+    if t["narrowband"]:
+        w = bandwidths(own, a) if own else widths or config_bandwidths()
+        if w:
+            t["haWidth"], t["oiiiWidth"] = w
+    return t
+
+
+def targets_of(args, narrowband, bandwidth, obj):
+    """The images a single process works on."""
     out, widths = [], bandwidths(bandwidth) if bandwidth is not None else None
     for a in args:
-        view, _, rest = a.partition(":")
-        kind, _, own = rest.partition(":")
-        if not VIEW.match(view):
-            raise Problem(f"not an image identifier: {view} (letters, digits and _)")
-        if rest and (kind not in ("dual", "broad") or (own and kind == "broad") or a.endswith(":")):
-            raise Problem(f"{a}: after the image's name, :broad, :dual or :dual:HA,OIII")
-        if any(t["view"] == view for t in out):
-            raise Problem(f"{view} is given twice")
-        if typed and not kind and not narrowband:
-            raise Problem(f"say what {view} is, since the batch depends on it: {view}:broad or {view}:dual")
-        t = {"view": view, "narrowband": kind == "dual" or (not kind and narrowband), "object": obj}
-        if t["narrowband"]:
-            w = bandwidths(own, a) if own else widths or config_bandwidths()
-            if w:
-                t["haWidth"], t["oiiiWidth"] = w
+        t = target_of(a, obj, narrowband, widths)
+        if any(o["view"] == t["view"] for o in out):
+            raise Problem(f"{t['view']} is given twice")
         out.append(t)
     if widths and not any(t["narrowband"] for t in out):
         raise Problem("--bandwidth is for --narrowband")
@@ -148,7 +161,7 @@ def targets_of(args, narrowband, bandwidth, obj, typed):
 
 def parse(process, args):
     """A script's arguments: (its settings, the common options, what is left). process: None for
-    pi-batch.sh, which has only the common ones."""
+    pi-batch.sh, whose steps say themselves what their images are."""
     by_option = {s["option"]: s for s in PROCESSES[process]["settings"]} if process else {}
     given, common, rest = {}, {"narrowband": False, "bandwidth": None, "object": "nebula", "timeout": None, "dry": False}, []
     args = list(args)
@@ -157,14 +170,14 @@ def parse(process, args):
         s = by_option.get(a)
         if s and s["type"] in ("on", "off"):
             given[s["key"]] = s["type"] == "off"
-        elif s or a in ("--bandwidth", "--object", "--timeout"):
+        elif s or a == "--timeout" or (process and a in ("--bandwidth", "--object")):
             if not args:
                 raise Problem(f"option {a} needs a value")
             if s:
                 given[s["key"]] = args.pop(0)
             else:
                 common[a[2:]] = args.pop(0)
-        elif a == "--narrowband":
+        elif process and a == "--narrowband":
             common["narrowband"] = True
         elif a in ("-n", "--dry-run"):
             common["dry"] = True
@@ -181,19 +194,38 @@ def parse(process, args):
     return settle(process, given) if process else {}, common, rest
 
 
+def check_step(s):
+    """A step of a batch file, checked."""
+    image, obj, process = s.get("image"), s.get("object", "nebula"), s["process"]
+    if not isinstance(image, str) or not image:
+        raise Problem("it has no image")
+    view, kind, _ = split_image(image)
+    if obj not in OBJECTS:
+        raise Problem(f"object: one of {words(OBJECTS)}, not {obj}")
+    settings = settle(process, s.get("settings", {}))
+    if process == "gradient-color":
+        if not kind:
+            raise Problem(f"say what {view} is, since this depends on it: {view}:broad or {view}:dual")
+        if kind == "broad" and settings.get("haRemoval"):
+            raise Problem(f"Ha removal is only for dual-band images, and {view} is broadband")
+    return {"process": process, "image": image, "object": obj, "settings": settings, "on": s.get("on", True) is not False}
+
+
 def check_batch(doc):
-    """A batch file's contents, checked: {"name", "steps": [{process, settings, on}]}."""
-    if not isinstance(doc, dict) or doc.get("pyx_batch") != 1 or not isinstance(doc.get("steps"), list):
+    """A batch file's contents, checked: {"name", "steps": [{process, image, object, settings, on}]}."""
+    if not isinstance(doc, dict) or doc.get("pyx_batch") not in (1, 2) or not isinstance(doc.get("steps"), list):
         raise Problem("not a pyx batch file")
+    if doc["pyx_batch"] == 1:
+        raise Problem("this batch is from before each step had its own image; put it together again")
     steps = []
     for n, s in enumerate(doc["steps"], 1):
         if not isinstance(s, dict) or s.get("process") not in PROCESSES or not isinstance(s.get("settings", {}), dict):
             raise Problem(f"step {n} is not one of pyx's processes")
         try:
-            steps.append({"process": s["process"], "settings": settle(s["process"], s.get("settings", {})), "on": s.get("on", True) is not False})
+            steps.append(check_step(s))
         except Problem as e:
             raise Problem(f"step {n}, {PROCESSES[s['process']]['title']}: {e}")
-    return {"pyx_batch": 1, "name": str(doc.get("name") or ""), "steps": steps}
+    return {"pyx_batch": 2, "name": str(doc.get("name") or ""), "steps": steps}
 
 
 def read_batch(path):
@@ -220,17 +252,46 @@ def batch_path(name):
     return path
 
 
+def makes(process, view, settings):
+    """The names of the images a step adds to the project (when it has none of that name yet)."""
+    if process != "star-removal":
+        return []
+    return [view + "_starless"] + ([view + "_stars"] if complete(process, settings)["starsImage"] else [])
+
+
 def order_warnings(steps):
-    """What is odd in the order of the steps that are on."""
-    out, on = [], [s["process"] for s in steps if s["on"]]
+    """What is odd in the order of the steps, each (view, process), on each image."""
+    out = []
     title = {p: d["title"] for p, d in PROCESSES.items()}
-    for n, p in enumerate(on):
-        if p in on[:n]:
-            out.append(f"{title[p]} is in it twice")
-        late = [q for q in on[:n] if PROCESSES[q]["rank"] > PROCESSES[p]["rank"]]
+    for n, (view, p) in enumerate(steps):
+        before = [q for v, q in steps[:n] if v == view]
+        if p in before:
+            out.append(f"{view}: {title[p]} is in it twice")
+        late = [q for q in before if PROCESSES[q]["rank"] > PROCESSES[p]["rank"]]
         if late:
-            out.append(f"{title[p]} works best before {title[late[0]]}")
+            out.append(f"{view}: {title[p]} works best before {title[late[0]]}")
     return list(dict.fromkeys(out))
+
+
+def missing_image(job, have):
+    """What is wrong with the job's images, given those the project has; "" when nothing is."""
+    have, made = set(have), {}
+    used = [s["target"]["view"] for s in job["steps"]]
+    for i, s in enumerate(job["steps"]):
+        view, step = s["target"]["view"], f"step {s['number']}, {s['title']}"
+        if view not in have:
+            later = next((o["number"] for o in job["steps"][i:] if view in o["makes"]), None)
+            return f"the project has no image {view}" + (f" ({step})" if job["batch"] else "") + (
+                f": step {later} makes it, but comes later" if later else "")
+        for m in s["makes"]:
+            # The new image would get another name, and the later step would work on the old one.
+            if m in have and m in used[i + 1:]:
+                old = f"step {made[m]} makes" if m in made else "the project already has"
+                return f"{old} an image {m}, so {step}, can't make it for the later step that uses it; " + (
+                    "take one of them out" if m in made else "delete or rename the old one in PixInsight first")
+            have.add(m)
+            made.setdefault(m, s["number"])
+    return ""
 
 
 def job_of(process, args):
@@ -238,24 +299,26 @@ def job_of(process, args):
     settings, common, rest = parse(process, args)
     name = ""
     if process:
-        steps = [{"process": process, "settings": settings, "on": True}]
         # Ha removal is only for dual-band images, so asking for it says that the image is one.
         common["narrowband"] = common["narrowband"] or bool(settings.get("haRemoval"))
-    else:
         if not rest:
-            raise Problem("give a batch, and the images to run it on", usage=True)
-        batch = read_batch(batch_path(rest.pop(0)))
-        name, steps = batch["name"], [s for s in batch["steps"] if s["on"]]
-        if not steps:
+            raise Problem("give at least one image identifier", usage=True)
+        targets = targets_of(rest, common["narrowband"], common["bandwidth"], common["object"])
+        todo = [(1, process, settings, t) for t in targets]
+    else:
+        if len(rest) != 1:
+            raise Problem("give one batch" + ("; its steps say which images they work on" if rest else ""), usage=True)
+        batch = read_batch(batch_path(rest[0]))
+        name = batch["name"]
+        todo = [(n, s["process"], s["settings"], target_of(s["image"], s["object"]))
+                for n, s in enumerate(batch["steps"], 1) if s["on"]]
+        if not todo:
             raise Problem("the batch has no steps that are on")
-    if not rest:
-        raise Problem("give at least one image identifier", usage=True)
-    targets = targets_of(rest, common["narrowband"], common["bandwidth"], common["object"],
-                         typed=not process and any(s["process"] == "gradient-color" for s in steps))
-    steps = [{"process": s["process"], "title": PROCESSES[s["process"]]["title"], "settings": complete(s["process"], s["settings"])} for s in steps]
-    seconds = common["timeout"] or len(targets) * sum(PROCESSES[s["process"]]["timeout"] for s in steps)
-    return {"add": [], "targets": targets, "processAdded": False, "steps": steps, "name": name, "batch": not process,
-            "dry": common["dry"], "timeout": seconds, "copies": len(targets) * sum(copies(s) for s in steps)}
+    steps = [{"number": n, "process": p, "title": PROCESSES[p]["title"], "target": t, "settings": complete(p, s),
+              "makes": makes(p, t["view"], s)} for n, p, s, t in todo]
+    return {"add": [], "steps": steps, "name": name, "batch": not process, "dry": common["dry"],
+            "timeout": common["timeout"] or sum(PROCESSES[s["process"]]["timeout"] for s in steps),
+            "copies": sum(copies(s) for s in steps)}
 
 
 # --- what a job would do ------------------------------------------------------
@@ -275,17 +338,17 @@ def engine_name(key):
     return {"bxt": "BlurXTerminator", "nxt": "NoiseXTerminator", "sxt": "StarXTerminator"}.get(key, key)
 
 
-def describe(step, target=None):
-    """A step in words; target: with what depends on the image."""
-    s, dual, parts = step["settings"], bool(target and target["narrowband"]), []
+def describe(step, target):
+    """A step on an image, in words."""
+    s, dual, parts = step["settings"], target["narrowband"], []
     auto = lambda k: "automatic" if s[k] is None else num(s[k])
     if step["process"] == "gradient-color":
-        mode = "" if target is None else ", narrowband" if dual else ", broadband"
+        mode = ", narrowband" if dual else ", broadband"
         if s["solve"]:
             parts.append("ImageSolver")
         if s["correctBlur"]:
             parts.append(f"{engine_name(s['engine'])} (correct only)")
-        if s["haRemoval"] and (dual or target is None):
+        if s["haRemoval"] and dual:
             parts.append("Ha removal (" + (f"{s['haStrength']}%" if s["haStrength"] else "automatic strength") + ")")
         if s["spfc"]:
             widths = f" (Ha {num(target['haWidth'])} nm, OIII {num(target['oiiiWidth'])} nm)" if dual and "haWidth" in target else ""
@@ -299,7 +362,7 @@ def describe(step, target=None):
         text = f"Sharpen Stars {auto('stars')}, Adjust Star Halos {auto('halos')}, Sharpen Nonstellar {auto('nebula')}"
         if s["stars"] is None:
             text += f"; stars no smaller than {num(s['minStar'])} pixels"
-        if target and target["object"] == "cluster":
+        if target["object"] == "cluster":
             text += "; star cluster"
     elif step["process"] == "denoise":
         text = f"intensity {auto('intensity')}, color {auto('color')}"
@@ -310,18 +373,18 @@ def describe(step, target=None):
     return text + ("; report only" if s.get("reportOnly") else "")
 
 
-def plan_lines(job):
-    """[(images, what is done to them)], the images with the same plan together."""
-    rows = []
-    for t in job["targets"]:
-        plan = "; then ".join((f"{s['title']}: " if job["batch"] or s["process"] != "gradient-color" else "") + describe(s, t) for s in job["steps"])
-        for r in rows:
-            if r[1] == plan:
-                r[0].append(t["view"])
-                break
-        else:
-            rows.append(([t["view"]], plan))
-    return [(", ".join(v), p) for v, p in rows]
+def plan_lines(job, dry):
+    """What the job would do, or is about to: for a batch, its steps in order; for one process, the
+    images with the same plan together."""
+    does, after = "Would run" if dry else "Running", "then save the project" if job["copies"] else ""
+    if job["batch"]:
+        return [f"{does}, in this order{', ' + after if after else ''}:"] + [
+            f"  {s['number']}. {s['target']['view']}: {s['title']}: {describe(s, s['target'])}." for s in job["steps"]]
+    rows = {}
+    for s in job["steps"]:
+        title = "" if s["process"] == "gradient-color" else s["title"] + ": "
+        rows.setdefault(title + describe(s, s["target"]), []).append(s["target"]["view"])
+    return [f"{does} on {', '.join(views)}: {plan}{'; ' + after if after else ''}." for plan, views in rows.items()]
 
 
 # --- what a job did -----------------------------------------------------------
@@ -411,7 +474,7 @@ def report(r):
             sharpen_trials(f["trials"], None)
         print(f"failed: {f['title']} on {f['view']}: {f['error']}", file=sys.stderr)
         if f["left"]:
-            print(f"  not run on it after that: {', '.join(f['left'])}", file=sys.stderr)
+            print(f"  not run after that: {', '.join(f['left'])}", file=sys.stderr)
         console(f["log"])
     return True
 
@@ -441,7 +504,7 @@ def load(path):
 
 def main(args):
     """job PROCESS|batch FILE ARGS...: write the job, print "dry timeout copies"
-    views FILE: the images it works on; plan FILE dry|run: what it would do; report RESULT;
+    missing FILE: read the project's images, one a line, and say if one the job needs isn't there; plan FILE dry|run: what it would do; report RESULT;
     outcome RESULT FILE: "level text"."""
     sys.stdout.reconfigure(line_buffering=True)   # in order with what goes to stderr
     what = args[0]
@@ -454,15 +517,12 @@ def main(args):
         with open(args[2], "w") as f:
             json.dump(job, f)
         print("true" if job["dry"] else "false", job["timeout"], job["copies"])
-        for w in order_warnings([dict(s, on=True) for s in job["steps"]]):
+        for w in order_warnings([(s["target"]["view"], s["process"]) for s in job["steps"]]):
             print(f"warning: {w}", file=sys.stderr)
-    elif what == "views":
-        print("\n".join(t["view"] for t in load(args[1])["targets"]))
+    elif what == "missing":
+        print(missing_image(load(args[1]), sys.stdin.read().split()))
     elif what == "plan":
-        job = load(args[1])
-        after = "; then save the project" if job["copies"] else ""
-        for views, plan in plan_lines(job):
-            print(f"{'Would run' if args[2] == 'dry' else 'Running'} on {views}: {plan}{after}.")
+        print("\n".join(plan_lines(load(args[1]), args[2] == "dry")))
     elif what == "report":
         return 0 if report(load(args[1])) else 1
     elif what == "outcome":

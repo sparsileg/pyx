@@ -405,7 +405,7 @@ def row(m):
     return {"id": m["id"], "path": m["path"], "narrowband": m["narrowband"], "object": "nebula", **widths}
 step = {"process": "gradient-color", "title": "Corrections",
         "settings": batch.complete("gradient-color", {"mgc": False, "spcc": False})}
-json.dump({"add": [row(m) for m in have], "targets": [], "processAdded": correct, "steps": [step] if correct else []},
+json.dump({"add": [row(m) for m in have], "steps": [step] if correct else []},
           open(sys.argv[2], "w"))
 print(sum(os.path.getsize(m["path"]) for m in have), len(have), len(masters) - len(have))
 PY

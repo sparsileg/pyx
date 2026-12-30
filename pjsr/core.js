@@ -1,5 +1,5 @@
 // core.js — what every process on a PixInsight project's images shares, and the runner that takes a
-// batch of them over a set of images. It is run by pis_project_job (lib/pi-common.sh) in a PixInsight that
+// batch of them through, each step on its own image. It is run by pis_project_job (lib/pi-common.sh) in a PixInsight that
 // has the project loaded. Not runnable on its own: the wrapper puts these in one script, in
 // this order: "#engine v8", a line defining CFG, slot1-databases.js (configureGaia, provideMARS), the
 // measuring code (ha-removal.js, background.js, sharpen.js, noise.js), engines.js, this file, the
@@ -7,11 +7,12 @@
 //   { add: [{ id, path, ...target }],     image files to put in the project first, each as a clone named id (or
 //                                         id1, id2... when the project has an image of that name);
 //                                         open-images.js has opened them
-//     targets: [{ view, narrowband, haWidth, oiiiWidth, object }],   the project's images to work on;
-//                                         the widths are in nm, or absent: PixInsight's; object:
-//                                         "nebula", "galaxy" or "cluster"
-//     processAdded: true,                 the added images are targets too
-//     steps: [{ process, settings }],     in the order to run them on each image
+//     steps: [{ process, title, settings, target, makes }],   run in this order;
+//                                         target: { view, narrowband, haWidth, oiiiWidth, object }, the
+//                                         project's image it works on: the widths are in nm, or absent:
+//                                         PixInsight's; object: "nebula", "galaxy" or "cluster". A step
+//                                         without a target is run on each added image;
+//                                         makes: the names of the images it adds, if any
 //     runBy, resultPath, progressPath }
 //
 // A process is an entry of PROCESSES, under its name in processes.json, which has its title and its
@@ -22,7 +23,8 @@
 //                                      created }: what to report (each { name, seconds, ... }), whether
 //                                      it changed the project, and the names of the images it made
 // It must leave nothing on screen or in the project but its result. An image where it throws is put
-// back as it was before that step, the image's later steps are left out, and the other images go on.
+// back as it was before that step; the later steps on that image, and on the images the step would have
+// made, are left out, and the other steps go on.
 // The runner writes a JSON result to CFG.resultPath; the wrapper keeps the saved project only
 // when something in it changed.
 
@@ -145,40 +147,53 @@ function workDone(v) {
    return done;
 }
 
-// Run the job's steps on the target, adding to res what they did.
-function processImage(target, res, tick) {
-   for (var n = 0; n < CFG.steps.length; ++n) {
-      var step = CFG.steps[n], title = step.title, v = viewOf(target.view), start = 0;
-      var open = ImageWindow.windows.map(function (w) { return w.mainView.id; });
-      console.beginLog();
-      try {
-         if (!v || !v.isMainView) throw new Error("the project has no image " + target.view);
-         start = v.historyIndex;
-         tick(n, 0, title);
-         var done = PROCESSES[step.process].run(v.window, target, step.settings, function (part, label) { tick(n, part, label); });
-         done.results.forEach(function (r) {
-            r.view = target.view;
-            r.process = step.process;
-            res.steps.push(r);
-         });
-         res.changed = res.changed || done.changed;
-         res.created = res.created.concat(done.created || []);
-         console.endLog();
-      } catch (e) {
-         var log = console.endLog().toString().replace(/<[^>]*>/g, "").split("\n").slice(-40).join("\n");
-         ImageWindow.windows.forEach(function (w) { if (open.indexOf(w.mainView.id) < 0) w.forceClose(); });
-         if (v && v.historyIndex > start) v.window.undo(v.historyIndex - start);
-         res.failed.push({ view: target.view, process: step.process, title: title, error: messageOf(e), log: log, trials: e.trials,
-                           left: CFG.steps.slice(n + 1).map(function (s) { return s.title; }) });
-         return;
-      }
+// Run one step, adding to res what it did. Returns whether it worked.
+function runStep(step, res, tick) {
+   var target = step.target, v = viewOf(target.view), start = 0;
+   var open = ImageWindow.windows.map(function (w) { return w.mainView.id; });
+   console.beginLog();
+   try {
+      if (!v || !v.isMainView) throw new Error("the project has no image " + target.view);
+      start = v.historyIndex;
+      tick(0, step.title);
+      var done = PROCESSES[step.process].run(v.window, target, step.settings, tick);
+      done.results.forEach(function (r) {
+         r.view = target.view;
+         r.process = step.process;
+         res.steps.push(r);
+      });
+      res.changed = res.changed || done.changed;
+      res.created = res.created.concat(done.created || []);
+      console.endLog();
+      return true;
+   } catch (e) {
+      var log = console.endLog().toString().replace(/<[^>]*>/g, "").split("\n").slice(-40).join("\n");
+      ImageWindow.windows.forEach(function (w) { if (open.indexOf(w.mainView.id) < 0) w.forceClose(); });
+      if (v && v.historyIndex > start) v.window.undo(v.historyIndex - start);
+      res.failed.push({ view: target.view, process: step.process, title: step.title, error: messageOf(e), log: log,
+                        trials: e.trials, left: [] });
+      return false;
    }
+}
+
+// Run the steps in order. After a failure, the steps that would build on what it left undone are
+// left out, and listed with it.
+function runSteps(steps, res, at) {
+   var stopped = {};   // by image: the failure its steps are left out for
+   steps.forEach(function (step, n) {
+      var view = step.target.view, why = stopped[view];
+      if (why) why.left.push(step.title + " on " + view);
+      else if (!runStep(step, res, function (part, label) { at(n + Math.min(1, part), view + ": " + label); }))
+         why = stopped[view] = res.failed[res.failed.length - 1];
+      if (why) (step.makes || []).forEach(function (id) { stopped[id] = why; });
+   });
 }
 
 function main() {
    var res = { ok: false, changed: false, added: [], created: [], steps: [], failed: [] };
-   var targets = CFG.targets.slice(), adds = CFG.add.length;
-   var count = adds + (targets.length + (CFG.processAdded ? adds : 0)) * CFG.steps.length;
+   var adds = CFG.add.length, added = [], steps = CFG.steps.filter(function (s) { return s.target; });
+   var forAdded = CFG.steps.filter(function (s) { return !s.target; });
+   var count = adds + adds * forAdded.length + steps.length;
    function at(done, label) { progress(5 + 87 * done / Math.max(count, 1), label); }
    try {
       CFG.add.forEach(function (a, n) {
@@ -188,20 +203,21 @@ function main() {
          t.view = id;
          res.added.push({ id: id, path: a.path });
          res.changed = true;
-         if (CFG.processAdded) targets.push(t);
+         added.push(t);
+      });
+      added.forEach(function (t) {
+         forAdded.forEach(function (s) {
+            steps.push({ process: s.process, title: s.title, settings: s.settings, target: t });
+         });
       });
       var needs = {};
-      if (targets.length) CFG.steps.forEach(function (s) {
+      steps.forEach(function (s) {
          var n = PROCESSES[s.process].needs(s.settings);
          for (var k in n) needs[k] = needs[k] || n[k];
       });
       if (needs.mars) provideMARS();
       if (needs.gaia) res.gaia = configureGaia();
-      targets.forEach(function (t, i) {
-         processImage(t, res, function (n, part, label) {
-            at(adds + i * CFG.steps.length + n + Math.min(1, part), t.view + ": " + label);
-         });
-      });
+      runSteps(steps, res, function (done, label) { at(adds + done, label); });
       progress(94, res.changed ? "saving the project" : "done");
       res.ok = true;
    } catch (e) {

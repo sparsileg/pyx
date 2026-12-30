@@ -214,7 +214,7 @@ pis_project_cleanup() { [[ -z $project_new || ! -d $project_new ]] || rm -rf -- 
 # pjsr/processes.json), or, with "batch", a batch of them, on images of the project: options, checks,
 # dry run, job and report. The script itself has only its help and the page's hints.
 pis_process() {
-  local process=$1 a dry timeout copies line largest tmp code=0 level outcome v missing=()
+  local process=$1 a dry timeout copies line largest tmp code=0 level outcome missing
   shift
   usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
   for a in "$@"; do [[ $a != -h && $a != --help ]] || { usage; exit 0; }; done
@@ -233,13 +233,11 @@ pis_process() {
   pis_project_check
 
   echo "Project: $PI_PROJECT"
-  while IFS= read -r v; do
-    pis_project_views | grep -xF -- "$v" >/dev/null || missing+=("$v")
-  done < <(batch views "$tmp/job.json")
-  if ((${#missing[@]})); then
-    echo "error: the project has no image ${missing[0]}; its images:" >&2
+  missing=$(pis_project_views | batch missing "$tmp/job.json")
+  if [[ -n $missing ]]; then
+    echo "error: $missing; the project's images:" >&2
     pis_project_views | sed 's/^/  /' >&2
-    pis_result bad "The project has no image ${missing[0]}"
+    pis_result bad "${missing^}"
     exit 2
   fi
   if ((copies > 0)); then

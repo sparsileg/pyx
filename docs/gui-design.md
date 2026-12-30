@@ -205,8 +205,11 @@ suggests an image's type from its filter, or else its name, but it must be confi
 one gives wrong colours without an error. In the command an image carries its own type,
 `ircut:broad duo:dual:15,35`.
 
-Below it is the **batch**: the steps in order, added with **Add to batch** beside Run. A batch holds the steps and
-their settings, never the images, so it can be used on any target. The page sends the steps to the server, which
+Below it is the **batch**: the steps in order, added with **Add to batch** beside Run. Each step is one process on one
+image, with what the strip said of that image and the form's settings at the time (two images ticked: two
+steps). The strip then has no more say in it, and pyx decides nothing about what runs where. Editing a step puts
+its image in the strip, which goes back to what it was afterwards. Images that a step will make are in
+the strip too ("made by step 4"), for the steps after it. The page sends the steps to the server, which
 checks them (`lib/batch.py`, as the scripts do) and writes each version to
 `~/.cache/pyx/batches/batch-HASH.json`. The command names that file, so Again on an old job
 runs what ran then, whatever has been changed since. Batches saved by name are in `~/.config/pyx/batches`.

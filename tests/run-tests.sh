@@ -311,21 +311,46 @@ check "sharpen: bad --min-star" 1 "--min-star: one of" -- "$sharpen" -n --min-st
 check "sharpen: bad --stars" 1 "--stars: a number from 0 to 0.7, not 0.8" -- "$sharpen" -n --stars 0.8 duo
 check "sharpen: a tool there isn't" 1 "--engine: only bxt" -- "$sharpen" -n --engine nope duo
 check "sharpen: no such image" 2 "has no image nope" -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n nope
-# pi-batch.sh: batch files, and images with their own types.
+# pi-batch.sh: batch files, whose steps have their own images.
 batch=$here/../bin/pi-batch.sh
-printf '<MainView id="duo"/>\n<MainView id="ircut"/>\n' >"$work/q.pxiproject/project.xosm"
-echo '{"pyx_batch": 1, "name": "t", "steps": [{"process": "gradient-color", "settings": {"haRemoval": true, "mgcScale": 512}},
-  {"process": "sharpen", "settings": {"stars": 0.4}, "on": false}, {"process": "sharpen", "settings": {"nebula": 0.5}}]}' >"$work/b.json"
-check "batch: each image's own type" 0 "on duo: Grad.*Ha removal \(automatic strength\), then SPFC, narrowband \(Ha 12 nm, OIII 30 nm\), .*; then Sharpening: Sharpen Stars automatic, .*Nonstellar 0.5" \
-  -- env PI_PROJECT="$work/q.pxiproject" "$batch" -n "$work/b.json" duo:dual:12,30 ircut:broad
-check "batch: no Ha removal on broadband" 0 "on ircut: Gradient and color correction: ImageSolver, then BlurXTerminator \(correct only\), then SPFC, broadband" \
-  -- env PI_PROJECT="$work/q.pxiproject" "$batch" -n "$work/b.json" duo:dual ircut:broad
-check "batch: an image's type is needed" 1 "say what duo is" -- "$batch" -n "$work/b.json" duo
-check "batch: a bad setting names its step" 1 "step 1, Sharpening: --stars: a number from 0 to 0.7, not 2" \
-  -- bash -c 'echo "{\"pyx_batch\": 1, \"steps\": [{\"process\": \"sharpen\", \"settings\": {\"stars\": 2}}]}" >"$1/c.json"; "$2" -n "$1/c.json" duo' _ "$work" "$batch"
-check "batch: steps in an odd order" 0 "Sharpening works best before Star removal" \
-  -- bash -c 'echo "{\"pyx_batch\": 1, \"steps\": [{\"process\": \"star-removal\"}, {\"process\": \"sharpen\"}]}" >"$1/d.json"; PI_PROJECT=$1/q.pxiproject "$2" -n "$1/d.json" duo 2>&1' _ "$work" "$batch"
-check "batch: no saved batch of that name" 1 "no saved batch nope" -- env PIS_CONFIG="$work/none/config" "$batch" -n nope duo
+printf '<MainView id="duo"/>\n<MainView id="ircut"/>\n<MainView id="old_starless"/>\n<MainView id="old"/>\n' >"$work/q.pxiproject/project.xosm"
+# batch_file NAME STEP... — each step: PROCESS IMAGE SETTINGS_JSON [ON]
+batch_file() {
+  local out=$work/$1.json p i s on sep=""
+  shift
+  { printf '{"pyx_batch": 2, "steps": ['
+    for a in "$@"; do
+      read -r p i s on <<<"$a"
+      printf '%s{"process": "%s", "image": "%s", "settings": %s, "on": %s}' "$sep" "$p" "$i" "$s" "${on:-true}"
+      sep=", "
+    done
+    printf ']}\n'; } >"$out"
+}
+run_batch() { PI_PROJECT="$work/q.pxiproject" "$batch" -n "$work/$1.json" 2>&1; }
+batch_file b 'gradient-color duo:dual:12,30 {"haRemoval":true,"mgcScale":512}' 'sharpen duo:dual {"stars":0.4} false' \
+  'star-removal ircut:broad {}' 'denoise ircut_starless:broad {"intensity":0.5}' 'sharpen duo:dual {"nebula":0.5}'
+check "batch: a step's own image and type" 0 "1\. duo: Grad.*Ha removal \(automatic strength\), then SPFC, narrowband \(Ha 12 nm, OIII 30 nm\)" -- run_batch b
+check "batch: a step on an image an earlier one makes" 0 "4\. ircut_starless: Noise reduction: intensity 0.5" -- run_batch b
+check "batch: a step that is off is left out" 0 "5\\. duo: Sharpening: .*Nonstellar 0.5" -- run_batch b
+assert "batch: nothing of it is shown" "batch: a step that is off is shown" [ "$(run_batch b | grep -c 'Stars 0.4')" = 0 ]
+batch_file c 'denoise ircut_starless {}' 'star-removal ircut {}'
+check "batch: an image made too late" 2 "no image ircut_starless \(step 1, Noise reduction\): step 2 makes it, but comes later" -- run_batch c
+batch_file c 'star-removal old {}' 'denoise old_starless {}'
+check "batch: an image it would make is there already" 2 "the project already has an image old_starless" -- run_batch c
+batch_file c 'star-removal old {}'
+check "batch: that is no matter when no step uses it" 0 "1\. old: Star removal" -- run_batch c
+batch_file c 'gradient-color ircut:broad {"haRemoval":true}'
+check "batch: no Ha removal on broadband" 1 "step 1, .*Ha removal is only for dual-band images" -- run_batch c
+batch_file c 'gradient-color duo {}'
+check "batch: an image's type is needed" 1 "say what duo is" -- run_batch c
+batch_file c 'sharpen duo {"stars":2}'
+check "batch: a bad setting names its step" 1 "step 1, Sharpening: --stars: a number from 0 to 0.7, not 2" -- run_batch c
+batch_file c 'star-removal duo {}' 'sharpen ircut {}' 'sharpen duo {}'
+check "batch: steps in an odd order" 0 "duo: Sharpening works best before Star removal" -- run_batch c
+check "batch: images are in the batch, not the command" 1 "give one batch; its steps say" -- "$batch" -n "$work/c.json" duo
+echo '{"pyx_batch": 1, "steps": []}' >"$work/c.json"
+check "batch: an old batch file" 1 "put it together again" -- run_batch c
+check "batch: no saved batch of that name" 1 "no saved batch nope" -- env PIS_CONFIG="$work/none/config" "$batch" -n nope
 check "sharpen.js: settings for made images" 0 "all settings given" -- node "$here/sharpen-tests.js"
 check "noise.js: settings for made images" 0 "all settings chosen" -- node "$here/noise-tests.js"
 check "wbpp: bad PI_DUO_BANDWIDTH"      1 "PI_DUO_BANDWIDTH: two bandwidths" \

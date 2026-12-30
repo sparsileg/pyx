@@ -243,17 +243,21 @@ the starless image, for you to touch up.
 
 ### pi-batch.sh
 
-A batch is a list of these processes, each with its settings, that run one after another on each image. The
-project is opened and saved once for all of them. Put one together on pyx's page: under
-**Target**, at the top, tick the images and say what each is; then set up a process and press **Add to batch**. The batch's
+A batch is a list of steps, each one of these processes on one image, with its settings. The steps run exactly as
+listed, from top to bottom, and the project is opened and saved once for all of them. Put one together on pyx's
+page: under **Target**, at the top, tick an image and say what it is; then set up a process and press **Add to
+batch**. Then tick the other image, or set up the next process, and so on. (With two images ticked, a step is
+added for each.) What is ticked later doesn't change the steps already there. The batch's
 own form reorders, edits, switches off and removes steps, and saves the batch by name:
 
 ```
-pi-batch.sh "My usual" ircut:broad duo:dual
+pi-batch.sh "My usual"
 ```
 
-A setting left automatic is worked out afresh for each image. If a step fails on an image, that image keeps what
-worked before it and gets no further steps; the other images go on. `pi-batch.sh --help` has the file format.
+A step can also work on an image that an earlier one makes, such as `duo_starless`: it is listed under **Target**
+as soon as the step that makes it is in the batch. Nothing is run unless every image the batch names is there. A
+setting left automatic is worked out from the image; one that is given is used as it is. If a step fails, the
+later steps on that image are left out, and the others go on. `pi-batch.sh --help` has the file format.
 
 The processes are JavaScript modules in `pjsr/process/`, listed with their settings in
 `pjsr/processes.json`; a script such as `pi-sharpen.sh` runs a batch of one. The tools they can use (now

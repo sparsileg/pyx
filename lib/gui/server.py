@@ -429,7 +429,7 @@ def set_project(path):
 
 
 def batch_doc(name, steps):
-    """The batch file of the steps on the page, each {process, args or settings, on}."""
+    """The batch file of the steps on the page, each {process, args or settings, image, object, on}."""
     out = []
     for n, s in enumerate(steps, 1):
         if not isinstance(s, dict) or s.get("process") not in batchlib.PROCESSES:
@@ -442,9 +442,10 @@ def batch_doc(name, steps):
                 raise ValueError(str(e))
             if rest:
                 raise ValueError(f"not a setting: {' '.join(rest)}")
-        out.append({"process": s["process"], "settings": settings, "on": s.get("on", True)})
+        out.append({"process": s["process"], "image": s.get("image"), "object": s.get("object", "nebula"),
+                    "settings": settings, "on": s.get("on", True)})
     try:
-        return batchlib.check_batch({"pyx_batch": 1, "name": name, "steps": out})
+        return batchlib.check_batch({"pyx_batch": 2, "name": name, "steps": out})
     except batchlib.Problem as e:
         raise ValueError(str(e))
 
@@ -463,9 +464,12 @@ def show_batch(doc):
     steps = []
     for s in doc["steps"]:
         p = batchlib.PROCESSES[s["process"]]
+        target = batchlib.target_of(s["image"], s["object"])
         full = dict(s, settings=batchlib.complete(s["process"], s["settings"]))
         steps.append({"process": s["process"], "title": p["title"], "script": p["script"], "on": s["on"],
-                      "args": batchlib.step_args(s), "text": batchlib.describe(full)})
+                      "image": s["image"], "object": s["object"], "view": target["view"],
+                      "makes": batchlib.makes(s["process"], target["view"], s["settings"]),
+                      "args": batchlib.step_args(s), "text": batchlib.describe(full, target)})
     text = json.dumps(doc, sort_keys=True)
     path = os.path.join(RUN_BATCHES, f"batch-{hashlib.sha256(text.encode()).hexdigest()[:12]}.json")
     if steps:
@@ -478,7 +482,7 @@ def show_batch(doc):
             for _, p in old[:-KEEP_BATCHES]:
                 os.remove(p)
     return {"name": doc["name"], "steps": steps, "path": path if steps else "",
-            "warnings": batchlib.order_warnings(doc["steps"])}
+            "warnings": batchlib.order_warnings([(s["view"], s["process"]) for s in steps if s["on"]])}
 
 
 def saved_batches():
