@@ -6,6 +6,7 @@
 <title>Pyx</title>
 <link rel="stylesheet" href="/static/app.css">
 <script>window.PI_KEY = "{{KEY}}";</script>
+<script src="/static/batch.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -18,7 +19,7 @@
   <select id="script" aria-label="Script"></select>
   <button id="script-errors" class="btn small warn" hidden></button>
   <span class="spacer"></span>
-  <div class="pxproject" title="The PixInsight project that the project scripts (Gradient and color correction, and Add masters to the project) work on">
+  <div class="pxproject" title="The PixInsight project that the project scripts (those under Process, and Add masters to the project) work on">
     <button id="pxproject" class="btn small" type="button"></button>
     <button id="pxproject-clear" class="btn small ghost" type="button" title="No PixInsight project" hidden>×</button>
   </div>
@@ -32,6 +33,8 @@
   <button id="quit" class="btn ghost small" title="Stop pyx (asks first if jobs are running)">Quit</button>
 </header>
 <div id="banner" class="banner" hidden></div>
+
+<section id="target" class="target" aria-label="Target" hidden></section>
 
 <main id="main">
   <article class="panel" id="card"><p class="empty">Choose a script above.</p></article>

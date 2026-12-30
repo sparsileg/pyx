@@ -16,6 +16,8 @@ scripts in bin/, run without a shell.
 """
 
 import codecs
+import hashlib
+import html
 import http.server
 import json
 import os
@@ -36,6 +38,8 @@ import webbrowser
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import scripts as scriptlib  # noqa: E402
+sys.path.insert(1, os.path.dirname(HERE))
+import batch as batchlib  # noqa: E402
 import importlib  # noqa: E402
 
 _scripts_mtime = os.path.getmtime(scriptlib.__file__)
@@ -73,6 +77,13 @@ PREFS_LOCK = threading.Lock()
 # terminal works on the same project.
 PROJECT_FILE = os.path.join(CONFIG, "project")
 JOBLOGS = os.path.join(CACHE, "jobs")
+# Batches saved by name, where pi-batch.sh finds them; and those run from the page: each a file of
+# its own that never changes, named after what is in it, so that a job runs what its command says
+# while the batch on the page is changed.
+BATCHES = os.path.join(CONFIG, "batches")
+RUN_BATCHES = os.path.join(CACHE, "batches")
+KEEP_BATCHES = 300
+BATCH_NAME = re.compile(r"\w[\w .+-]{0,59}")
 MAX_LINES = 20000
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07")
 MAX_RESULTS = 10
@@ -351,18 +362,43 @@ def read_project():
         return ""
 
 
-def project_views(path):
-    """The identifiers of the images in a PixInsight project, from its project.xosm."""
+# What a filter's name, or else an image's, says of the image's type.
+DUAL = re.compile(r"duo|dual|du[ao]band|(?<![a-z])(nb|ha|hoo|sho|oiii|sii)(?![a-z])|narrow|extreme|enhance|ultimate|alp-?t|nbz", re.I)
+BROAD = re.compile(r"ir-?cut|uv|lum|rgb|broad|clear|cls|lp|(?<![a-z])[lrgb](?![a-z])", re.I)
+
+
+def guess_type(filt, view):
+    """An image's likely type: ("dual", "broad" or "", what says so)."""
+    for text, why in ((filt, f"its filter, {filt}"), (view.replace("_", " "), "its name")):
+        for kind, words in (("dual", DUAL), ("broad", BROAD)):
+            if text and words.search(text):
+                return kind, why
+    return "", ""
+
+
+def project_images(path):
+    """The images in a PixInsight project, from its project.xosm: [{id, type, why}], with the type
+    that its filter or name suggests."""
     with open(os.path.join(path, "project.xosm"), encoding="utf-8", errors="replace") as f:
-        return re.findall(r'<MainView id="([^"]+)"', f.read())
+        blocks = f.read().split("<ImageWindow ")[1:]
+    out = []
+    for b in blocks:
+        m = re.search(r'<MainView id="([^"]+)"', b)
+        if not m:
+            continue
+        k = (re.search(r'<property id="Instrument:Filter:Name"[^>]*>([^<]*)', b)
+             or re.search(r'<keyword name="FILTER" value="([^"]*)"', b))
+        kind, why = guess_type(html.unescape(k.group(1)).strip(" '") if k else "", m.group(1))
+        out.append({"id": m.group(1), "type": kind, "why": why})
+    return out
 
 
 def project_info():
     path = read_project()
-    info = {"path": path, "views": []}
+    info = {"path": path, "images": []}
     if path:
         try:
-            info["views"] = project_views(path)
+            info["images"] = project_images(path)
         except OSError as e:
             info["error"] = f"can't read the project: {e.strerror or e}"
     return info
@@ -390,6 +426,87 @@ def set_project(path):
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(path + "\n")
     os.replace(tmp, PROJECT_FILE)
+
+
+def batch_doc(name, steps):
+    """The batch file of the steps on the page, each {process, args or settings, on}."""
+    out = []
+    for n, s in enumerate(steps, 1):
+        if not isinstance(s, dict) or s.get("process") not in batchlib.PROCESSES:
+            raise ValueError(f"step {n} is not one of pyx's processes")
+        settings = s.get("settings", {})
+        if "args" in s:
+            try:
+                settings, _, rest = batchlib.parse(s["process"], [str(a) for a in s["args"]])
+            except batchlib.Problem as e:
+                raise ValueError(str(e))
+            if rest:
+                raise ValueError(f"not a setting: {' '.join(rest)}")
+        out.append({"process": s["process"], "settings": settings, "on": s.get("on", True)})
+    try:
+        return batchlib.check_batch({"pyx_batch": 1, "name": name, "steps": out})
+    except batchlib.Problem as e:
+        raise ValueError(str(e))
+
+
+def write_batch(path, doc):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def show_batch(doc):
+    """A batch as the page shows it, with the path of the file that a job of it would run."""
+    steps = []
+    for s in doc["steps"]:
+        p = batchlib.PROCESSES[s["process"]]
+        full = dict(s, settings=batchlib.complete(s["process"], s["settings"]))
+        steps.append({"process": s["process"], "title": p["title"], "script": p["script"], "on": s["on"],
+                      "args": batchlib.step_args(s), "text": batchlib.describe(full)})
+    text = json.dumps(doc, sort_keys=True)
+    path = os.path.join(RUN_BATCHES, f"batch-{hashlib.sha256(text.encode()).hexdigest()[:12]}.json")
+    if steps:
+        if os.path.exists(path):
+            os.utime(path)          # in use: the last to be cleared away
+        else:
+            write_batch(path, doc)
+            old = sorted((e.stat().st_mtime, e.path) for e in os.scandir(RUN_BATCHES)
+                         if re.fullmatch(r"batch-[0-9a-f]{12}\.json", e.name))
+            for _, p in old[:-KEEP_BATCHES]:
+                os.remove(p)
+    return {"name": doc["name"], "steps": steps, "path": path if steps else "",
+            "warnings": batchlib.order_warnings(doc["steps"])}
+
+
+def saved_batches():
+    try:
+        return sorted((f[:-5] for f in os.listdir(BATCHES) if f.endswith(".json")), key=str.lower)
+    except OSError:
+        return []
+
+
+def saved_batch(name):
+    name = name.strip()
+    if not BATCH_NAME.fullmatch(name):
+        raise ValueError("a batch's name: letters, digits, spaces and . + - _, up to 60, starting with a letter or digit")
+    return os.path.join(BATCHES, name + ".json")
+
+
+def read_batch(which):
+    """A batch by its saved name, or by the path of a file in one of the two folders above."""
+    if "/" in which:
+        path = os.path.realpath(os.path.expanduser(which))
+        if os.path.dirname(path) not in (os.path.realpath(BATCHES), os.path.realpath(RUN_BATCHES)):
+            raise ValueError("the page can only show batches put together or saved in pyx")
+    else:
+        path = saved_batch(which)
+    try:
+        return batchlib.read_batch(path)
+    except batchlib.Problem as e:
+        raise ValueError(str(e))
 
 
 def browse(path, files):
@@ -500,6 +617,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             for s in scripts:
                 s.pop("path", None)
                 scriptlib.shown_defaults(s, config)
+                s["process"] = next((p for p, d in batchlib.PROCESSES.items() if d["script"] == s["name"]), "")
             return self.send(200, {"scripts": scripts, "errors": errors,
                                    "home": os.path.expanduser("~")})
         if url.path == "/api/jobs":
@@ -514,6 +632,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, {"prefs": load_prefs()})
         if url.path == "/api/project":
             return self.send(200, project_info())
+        if url.path == "/api/batches":
+            return self.send(200, {"names": saved_batches()})
+        if url.path == "/api/batch":
+            try:
+                return self.send(200, show_batch(read_batch(q.get("which", ""))))
+            except (ValueError, OSError) as e:
+                return self.send(400, {"error": str(e)})
         if url.path == "/api/browse":
             return self.send(200, browse(q.get("path"), q.get("files") == "1"))
         return self.send(404, {"error": "not found"})
@@ -553,6 +678,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (ValueError, OSError) as e:
                 return self.send(400, {"error": str(e)})
             return self.send(200, project_info())
+        if url.path in ("/api/batch", "/api/batch/save", "/api/batch/delete"):
+            # The steps on the page, checked and written for a job; saved by name; a saved one deleted.
+            try:
+                name = str(b.get("name") or "").strip()
+                if url.path.endswith("delete"):
+                    os.remove(saved_batch(name))
+                    return self.send(200, {"names": saved_batches()})
+                steps = b.get("steps")
+                doc = batch_doc(name, steps if isinstance(steps, list) else [])
+                if url.path.endswith("save"):
+                    if not doc["steps"]:
+                        raise ValueError("the batch has no steps")
+                    if os.path.exists(saved_batch(name)) and not b.get("replace"):
+                        return self.send(409, {"error": f"there is a batch named {name} already"})
+                    write_batch(saved_batch(name), doc)
+                return self.send(200, dict(show_batch(doc), names=saved_batches()))
+            except (ValueError, OSError) as e:
+                return self.send(400, {"error": str(e)})
         if url.path == "/api/clear":
             with jobs.lock:
                 for jid in [i for i, j in jobs.jobs.items() if j.status != "running"]:
@@ -640,8 +783,9 @@ def show(state, browser):
 
 
 def code_stamp():
-    """The GUI's code as it is now on disk: each file in lib/gui/ and when it last changed."""
-    parts = []
+    """The GUI's code as it is now on disk: each file in lib/gui/, and batch.py with its list of
+    processes, and when it last changed."""
+    parts = [f"{p}:{os.stat(p).st_mtime_ns}" for p in (batchlib.__file__, batchlib.LIST)]
     for top, dirs, files in os.walk(HERE):
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
         for n in sorted(files):

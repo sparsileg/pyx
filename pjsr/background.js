@@ -1,5 +1,5 @@
 // background.js — find a patch of empty sky in a colour image, for SPCC's background reference in
-// correct.js. Plain JavaScript on arrays, so the tests run it without PixInsight.
+// process/gradient-color.js. Plain JavaScript on arrays, so the tests run it without PixInsight.
 //
 // The image comes as square tiles away from its borders, each { x, y, median, spread, top }: for
 // each channel the median, the median less the 16th percentile (its noise, which stars don't

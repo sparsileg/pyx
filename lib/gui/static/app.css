@@ -70,6 +70,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn.primary:hover { background: var(--primary-hover); }
 .btn.ghost { background: transparent; }
 .btn.small { padding: .2rem .6rem; font-size: .85rem; }
+.btn:disabled { opacity: .4; cursor: default; pointer-events: none; }
 .btn.danger:hover { border-color: var(--error-color); color: var(--error-color); }
 .btn.warn { color: var(--warning-color); border-color: var(--warning-color); background: transparent; }
 .btn[aria-pressed="true"] { background: var(--primary-color); color: var(--on-primary-color); border-color: var(--primary-color); }
@@ -106,8 +107,6 @@ input[type="checkbox"] { accent-color: var(--primary-color); }
 #pxproject { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; }
 #pxproject.none { color: var(--text-secondary); }
 .f-ctl .project-name { font-family: var(--mono); font-size: .92rem; overflow-wrap: anywhere; }
-.view-select { min-width: 18rem; font-family: var(--mono); }
-.view-select.need { border-color: var(--warning-color); }
 .f-ctl .project-name.none { color: var(--warning-color); font-family: inherit; }
 .appearance select { font-size: .88rem; padding-block: .28rem; }
 
@@ -116,6 +115,39 @@ input[type="checkbox"] { accent-color: var(--primary-color); }
           background: color-mix(in srgb, var(--error-color) 18%, var(--card-bg)); border: 1px solid var(--error-color); white-space: pre-line; }
 .banner.info { background: color-mix(in srgb, var(--primary-color) 15%, var(--card-bg)); border-color: var(--primary-color); }
 .banner[hidden] { display: none; }
+
+/* ── The Target strip: what the project scripts work on, and the batch in short ── */
+.target { margin: var(--sp-3) var(--sp-3) 0; padding: .55rem var(--sp-4); background: var(--card-bg); border: 1px solid var(--border-color);
+          border-radius: var(--radius); box-shadow: var(--shadow); display: grid; gap: .5rem; max-height: 34vh; overflow: auto; flex: none; }
+.target[hidden] { display: none; }
+.t-row { display: flex; gap: var(--sp-3); align-items: center; }
+.t-row h3 { flex: 0 0 4.2rem; margin: 0; font-size: .82rem; color: var(--text-secondary); }
+.t-row .btn { flex: none; white-space: nowrap; }
+.t-images, .t-steps { flex: 1; display: flex; flex-wrap: wrap; gap: .35rem .6rem; align-items: center; min-width: 0; }
+.t-image { display: flex; flex-wrap: wrap; gap: .3rem .55rem; align-items: center; padding: .15rem .5rem; border: 1px solid transparent; border-radius: var(--radius-sm); }
+.t-image.on { border-color: var(--border-color); background: var(--input-bg); }
+.t-name { display: inline-flex; gap: .4rem; align-items: center; font-family: var(--mono); font-size: .92rem; cursor: pointer; }
+.t-image:not(.on) .t-name { color: var(--text-secondary); }
+.t-image input.t-width { width: 4.6rem; padding: .12rem .4rem; }
+.target small { color: var(--text-secondary); }
+.target small.ask { color: var(--warning-color); }
+.seg.small button { padding: .14rem .6rem; font-size: .86rem; }
+.seg button.hint { box-shadow: inset 0 0 0 2px var(--warning-color); color: var(--text-color); }
+.chip.step { cursor: pointer; border: 1px solid var(--border-color); font-family: inherit; color: var(--text-color); }
+.chip.step:hover, .chip.step.editing { border-color: var(--primary-color); }
+.chip.step.off { text-decoration: line-through; opacity: .6; }
+
+/* ── The batch's steps ── */
+.batch { grid-column: 1 / -1; display: grid; gap: .8rem; }
+.batch .line { display: flex; gap: .6rem; align-items: center; }
+.batch .line :is(input, select) { flex: 0 1 18rem; }
+.b-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: .4rem; }
+.b-steps li { display: flex; align-items: center; gap: .5rem; padding: .4rem .7rem; border: 1px solid var(--border-color); border-radius: var(--radius-sm); background: var(--input-bg); }
+.b-steps .switch { padding-top: 0; }
+.b-text { flex: 1; min-width: 0; display: grid; gap: .1rem; }
+.b-text small { color: var(--text-secondary); overflow-wrap: anywhere; }
+.b-steps li.off .b-text { opacity: .5; }
+.note.warn { border-left-color: var(--warning-color); }
 
 /* ── The two panes: stacked (a portrait window), or side by side when the window is wide ── */
 main { flex: 1; min-height: 0; display: grid; padding: var(--sp-3);

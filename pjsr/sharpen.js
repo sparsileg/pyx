@@ -1,4 +1,4 @@
-// sharpen.js — find the BlurXTerminator settings that suit an image, for correct.js: measure its
+// sharpen.js — find the BlurXTerminator settings that suit an image, for process/sharpen.js: measure its
 // stars, halos, nebula and sky, and judge trials of one setting at a time against them. Plain
 // JavaScript on arrays, so the tests run it without PixInsight.
 //

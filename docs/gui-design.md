@@ -82,8 +82,6 @@ One hint per line. A few examples:
 #gui option --no-stack invert "label=Also copy to the live stack"   # Yes by default; No gives --no-stack
 #gui option --ha-strength needs=--ha-removal   # shown only while that switch says Yes (needs=--a,--b:
                                            # all of them), or when it has a value; No clears it
-#gui option --narrowband ask               # with a view argument: a Yes/No under the image, to be
-                                           # answered again whenever another image is chosen
 #gui option --backup-dir default=$PI_BACKUP_DIR
                                            # the default shown in the field; $PI_X: the setting's
                                            # value; "a|b": a, or b if a is empty
@@ -99,8 +97,9 @@ One hint per line. A few examples:
 #gui pxproject                             # it works on the PixInsight project chosen at
                                            # the top of the page (PI_PROJECT)
 #gui pxproject --to-project                # the same, only when this option is given
-#gui arg VIEW view                         # an image in that project: a dropdown of the
-                                           # project's images (options taking a value too)
+#gui target                                # VIEW..., --narrowband, --bandwidth and --object come from
+                                           # the Target strip at the top, not from the form
+#gui batch                                 # its BATCH argument is the batch on the page
 #gui nocwd                                 # it doesn't matter where it runs (its folder
                                            # argument is required, resolved with realpath):
                                            # no run-in folder in the form; jobs run in home
@@ -190,12 +189,27 @@ by this rule. The scripts' own locks stay as a second guard for anything run fro
 Scripts that work inside a PixInsight project (`#gui pxproject`, such as `pi-mgc.sh`) don't
 take its path: the page has one PixInsight project, chosen with the **Project** button in the top
 bar and kept in `~/.config/pyx/project`, where the scripts read it too (`PI_PROJECT` in the
-environment wins over it; the config file's is used when none is chosen). Their forms show it and take only image
-identifiers, with the project's images offered; the list is read again when a job ends, when such a form
+environment wins over it; the config file's is used when none is chosen). Their commands take only image
+identifiers. The list of images is read again when a job ends, when such a form
 is opened and when you come back to the page, so it follows what PixInsight saves. A job is given the project as it was when it
 started, and only one job at a time runs on a PixInsight project. A script that works on it only
 with an option (`#gui pxproject --to-project`, in `pi-wbpp.sh`) needs a project chosen only when
 that option is on, and keeps to one job at a time on its imaging project as well.
+
+### Target and batch
+
+What more than one process needs to know is asked once, in the **Target** strip above the forms of
+scripts with `#gui target`: which images, whether each is dual-band or broadband, a dual-band filter's
+bandwidths, and what they are of (nebula, galaxy, cluster). It is remembered for each project. The page
+suggests an image's type from its filter, or else its name, but it must be confirmed before a run: a wrong
+one gives wrong colours without an error. In the command an image carries its own type,
+`ircut:broad duo:dual:15,35`.
+
+Below it is the **batch**: the steps in order, added with **Add to batch** beside Run. A batch holds the steps and
+their settings, never the images, so it can be used on any target. The page sends the steps to the server, which
+checks them (`lib/batch.py`, as the scripts do) and writes each version to
+`~/.cache/pyx/batches/batch-HASH.json`. The command names that file, so Again on an old job
+runs what ran then, whatever has been changed since. Batches saved by name are in `~/.config/pyx/batches`.
 
 ## How it's built
 
@@ -207,6 +221,7 @@ that option is on, and keeps to one job at a time on its imaging project as well
 - `lib/gui/`:
   - `server.py`, using only Python's standard library, so there's nothing to install;
   - `scripts.py`, which reads the help text and hint lines;
+  - `../batch.py`, shared with the scripts: the processes' settings, batch files and their checks;
   - `sources.py`, the lookups (stage 2);
   - `static/`, holding one HTML page with plain JavaScript and CSS and no build step.
 - The server listens on 127.0.0.1 only. The address carries a random key, made each time the

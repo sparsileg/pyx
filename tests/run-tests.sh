@@ -301,16 +301,33 @@ check "ha-removal.js: weights of made images" 0 "a weight of 1 or more" -- node 
 check "background.js: a patch of sky in made images" 0 "no data anywhere" -- node "$here/background-tests.js"
 # pi-sharpen.sh: its options, and its search on made images.
 sharpen=$here/../bin/pi-sharpen.sh
-check "sharpen: automatic by default" 0 "Would sharpen duo: Sharpen Stars automatic, Adjust Star Halos automatic, Sharpen Nonstellar automatic; stars no smaller than 1.5 pixels; then save" \
+check "sharpen: automatic by default" 0 "Would run on duo: Sharpening: Sharpen Stars automatic, Adjust Star Halos automatic, Sharpen Nonstellar automatic; stars no smaller than 1.5 pixels; then save" \
   -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n duo
 check "sharpen: a setting given, cluster, report only" 0 "Sharpen Stars automatic, Adjust Star Halos -0.2, .*than 1.8 pixels; star cluster; report only" \
-  -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n --halos -0.2 --cluster --min-star 1.8 --report-only duo
+  -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n --halos -0.2 --object cluster --min-star 1.8 --report-only duo
 check "sharpen: --stars leaves --min-star out" 0 "Sharpen Stars 0.5, Adjust Star Halos automatic, Sharpen Nonstellar automatic; then save" \
   -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n --stars 0.5 duo
 check "sharpen: bad --min-star" 1 "--min-star: one of" -- "$sharpen" -n --min-star 1.6 duo
 check "sharpen: bad --stars" 1 "--stars: a number from 0 to 0.7, not 0.8" -- "$sharpen" -n --stars 0.8 duo
+check "sharpen: a tool there isn't" 1 "--engine: only bxt" -- "$sharpen" -n --engine nope duo
 check "sharpen: no such image" 2 "has no image nope" -- env PI_PROJECT="$work/q.pxiproject" "$sharpen" -n nope
+# pi-batch.sh: batch files, and images with their own types.
+batch=$here/../bin/pi-batch.sh
+printf '<MainView id="duo"/>\n<MainView id="ircut"/>\n' >"$work/q.pxiproject/project.xosm"
+echo '{"pyx_batch": 1, "name": "t", "steps": [{"process": "gradient-color", "settings": {"haRemoval": true, "mgcScale": 512}},
+  {"process": "sharpen", "settings": {"stars": 0.4}, "on": false}, {"process": "sharpen", "settings": {"nebula": 0.5}}]}' >"$work/b.json"
+check "batch: each image's own type" 0 "on duo: Grad.*Ha removal \(automatic strength\), then SPFC, narrowband \(Ha 12 nm, OIII 30 nm\), .*; then Sharpening: Sharpen Stars automatic, .*Nonstellar 0.5" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$batch" -n "$work/b.json" duo:dual:12,30 ircut:broad
+check "batch: no Ha removal on broadband" 0 "on ircut: Gradient and color correction: ImageSolver, then BlurXTerminator \(correct only\), then SPFC, broadband" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$batch" -n "$work/b.json" duo:dual ircut:broad
+check "batch: an image's type is needed" 1 "say what duo is" -- "$batch" -n "$work/b.json" duo
+check "batch: a bad setting names its step" 1 "step 1, Sharpening: --stars: a number from 0 to 0.7, not 2" \
+  -- bash -c 'echo "{\"pyx_batch\": 1, \"steps\": [{\"process\": \"sharpen\", \"settings\": {\"stars\": 2}}]}" >"$1/c.json"; "$2" -n "$1/c.json" duo' _ "$work" "$batch"
+check "batch: steps in an odd order" 0 "Sharpening works best before Star removal" \
+  -- bash -c 'echo "{\"pyx_batch\": 1, \"steps\": [{\"process\": \"star-removal\"}, {\"process\": \"sharpen\"}]}" >"$1/d.json"; PI_PROJECT=$1/q.pxiproject "$2" -n "$1/d.json" duo 2>&1' _ "$work" "$batch"
+check "batch: no saved batch of that name" 1 "no saved batch nope" -- env PIS_CONFIG="$work/none/config" "$batch" -n nope duo
 check "sharpen.js: settings for made images" 0 "all settings given" -- node "$here/sharpen-tests.js"
+check "noise.js: settings for made images" 0 "all settings chosen" -- node "$here/noise-tests.js"
 check "wbpp: bad PI_DUO_BANDWIDTH"      1 "PI_DUO_BANDWIDTH: two bandwidths" \
   -- env PI_DUO_BANDWIDTH=15 "$wb" -n --gradient
 # Needs MARS and Gaia databases with spectra, chosen in the usual PixInsight.

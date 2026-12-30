@@ -1,5 +1,5 @@
 // ha-removal.js — find how much of the red channel (Ha) to take out of green and blue in a
-// dual-band image, for correct.js. Plain JavaScript on arrays, so the tests run it without
+// dual-band image, for process/gradient-color.js. Plain JavaScript on arrays, so the tests run it without
 // PixInsight.
 //
 // Taking k * (R - median R) out of G turns a patch of nebula darker than its surroundings once k

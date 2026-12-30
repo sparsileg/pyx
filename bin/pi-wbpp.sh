@@ -389,15 +389,24 @@ code=$code2 level="" outcome=""
 
 # --- the project --------------------------------------------------------------
 if $to_project && [[ -n $level ]]; then
-  # The masters of this run, as correct.js takes them, and their size; a group without one is told.
-  python3 -I - "$result" "$tmp/add.json" >"$tmp/bytes" <<'PY'
+  # The masters of this run, in a job as core.js takes it, and their size; a group without one is told.
+  python3 -I - "$result" "$tmp/job.json" "$correct" "$ha_width" "$oiii_width" "$PIS_ROOT/lib" >"$tmp/bytes" <<'PY'
 import json, os, sys
 masters = json.load(open(sys.argv[1]))["masters"]
 have = [m for m in masters if m["path"]]
 for m in masters:
     print(f'{m["group"]}: ' + (f'{m["kind"]} master, {os.path.basename(m["path"])}' if m["path"]
                                else "no autocropped master, so nothing to add to the project"), file=sys.stderr)
-json.dump([{k: m[k] for k in ("id", "path", "narrowband")} for m in have], open(sys.argv[2], "w"))
+correct, ha, oiii = sys.argv[3] == "true", sys.argv[4], sys.argv[5]
+sys.path.insert(0, sys.argv[6])
+import batch
+def row(m):
+    widths = {"haWidth": float(ha), "oiiiWidth": float(oiii)} if m["narrowband"] and ha else {}
+    return {"id": m["id"], "path": m["path"], "narrowband": m["narrowband"], "object": "nebula", **widths}
+step = {"process": "gradient-color", "title": "Corrections",
+        "settings": batch.complete("gradient-color", {"mgc": False, "spcc": False})}
+json.dump({"add": [row(m) for m in have], "targets": [], "processAdded": correct, "steps": [step] if correct else []},
+          open(sys.argv[2], "w"))
 print(sum(os.path.getsize(m["path"]) for m in have), len(have), len(masters) - len(have))
 PY
   read -r bytes have missing <"$tmp/bytes"
@@ -409,12 +418,11 @@ PY
   elif ! pis_project_room "$bytes"; then project_error=$room_error
   else
     echo "Adding to the project: $PI_PROJECT" >&2
-    if pis_project_job "$tmp" 7200 "$(<"$tmp/add.json")" "[]" correctAdded "$correct" keepGoing true \
-         solve true bxt true spfc true haWidth "$ha_width" oiiiWidth "$oiii_width" >&2; then
-      read -r bad added < <(python3 -I -c '
+    if pis_project_job "$tmp" 7200 "$tmp/job.json" >&2; then
+      bad=$project_failed
+      added=$(python3 -I -c '
 import json, sys
-r = json.load(open(sys.argv[1]))
-print(len(r["failed"]), ", ".join(a["id"] for a in r["added"]))' "$tmp/project.json")
+print(", ".join(a["id"] for a in json.load(open(sys.argv[1]))["added"]))' "$tmp/project.json")
     fi
   fi
   if [[ -n $project_error ]]; then

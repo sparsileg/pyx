@@ -20,6 +20,9 @@ if not.
 | [`bin/pi-wbpp.sh`](bin/pi-wbpp.sh) | Runs WBPP headless on a session or project, leaving out the rejected frames; WBPP does the weighting. Can correct gradients with the MARS sky survey (`--gradient`), and put the masters in the chosen PixInsight project (`--to-project`). Estimates how long the run will take, and learns from each run. |
 | [`bin/pi-mgc.sh`](bin/pi-mgc.sh) | Corrects an image's gradients and colours: runs ImageSolver, BlurXTerminator (correct only), Ha removal (dual-band, if asked for), SpectrophotometricFluxCalibration, MultiscaleGradientCorrection, then SpectrophotometricColorCalibration, each optional, on an image in the chosen PixInsight project, named by its identifier, and saves the project with the steps in the image's history. |
 | [`bin/pi-sharpen.sh`](bin/pi-sharpen.sh) | Sharpens an image in the chosen PixInsight project with BlurXTerminator: tries settings on copies of the image in memory, measures each result, and runs it once with the ones that suit that image. |
+| [`bin/pi-denoise.sh`](bin/pi-denoise.sh) | Takes the noise out of an image in the chosen PixInsight project with NoiseXTerminator, as much of it as the image can take: measures how much faint light each setting costs, on made-up stars and nebula added to a copy in memory. |
+| [`bin/pi-stars.sh`](bin/pi-stars.sh) | Takes the stars out of an image in the chosen PixInsight project with StarXTerminator, into two new images: one without its stars and one of the stars alone. |
+| [`bin/pi-batch.sh`](bin/pi-batch.sh) | Runs several of these processes, one after another, on images of the project: a batch put together and saved on pyx's page. |
 | [`bin/pi-process-history.sh`](bin/pi-process-history.sh) | Writes a project's processing history as readable text, `processing-history.md`, from the process icon files (`.xpsm`) saved in it: each image's steps in order, with their masks and the settings changed from PixInsight's defaults. |
 | [`bin/pi-archive.sh`](bin/pi-archive.sh) | Checks that a finished project is ready to archive (results folders looked through, final images and processing history saved), then compresses it (each session folder and `.xisf` file in its own tested 7z, the rest as it is), copies it to the backup drive and/or uploads it to B2, and deletes its work copy. |
 | [`bin/pi-restore-archive.sh`](bin/pi-restore-archive.sh) | Restores a project, or some of its sessions and files, from the backup drive, B2 or a work copy, checking every file against the manifest before and after. |
@@ -135,6 +138,7 @@ that the commands name only an image, by its identifier in PixInsight's view lis
 ```
 pi-mgc.sh MasterLight_ircut                  # ImageSolver, BXT (correct only), SPFC, MGC, then SPCC, broadband
 pi-mgc.sh --narrowband MasterLight_duo       # SPFC, MGC and SPCC for a dual-band filter (Ha and OIII)
+pi-mgc.sh ircut:broad duo:dual:15,35         # two images, each with what it is (and its filter's bandwidths)
 pi-mgc.sh --no-solve --no-spfc --no-mgc --no-spcc MasterLight_ircut   # BXT only
 pi-mgc.sh --no-solve --no-bxt --no-spfc --no-spcc MasterLight_ircut   # MGC only, on an image SPFC has calibrated
 ```
@@ -187,7 +191,7 @@ pi-sharpen.sh ircut                    # find the settings, sharpen with them, s
 pi-sharpen.sh --report-only ircut      # only find and print them; nothing is saved
 pi-sharpen.sh --min-star 1.8 ircut     # leave the stars a little larger
 pi-sharpen.sh --stars 0.5 ircut        # this Sharpen Stars; the other two are found
-pi-sharpen.sh --cluster M37            # a star cluster: Sharpen Stars 0.25 at most
+pi-sharpen.sh --object cluster M37     # a star cluster: Sharpen Stars 0.25 at most
 ```
 
 It runs BlurXTerminator on copies of the image in memory, one setting changed at a time, and measures
@@ -209,6 +213,51 @@ target, star clusters above all.
 The trials copy only the image. Saving is another matter: PixInsight can save only a whole project, so,
 as with `pi-mgc.sh`, the project is saved as a new copy that then replaces the old one, and its drive needs
 the room. `--report-only` saves nothing and needs none.
+
+### pi-denoise.sh
+
+Run it after sharpening, on the linear image with its stars in:
+
+```
+pi-denoise.sh ircut                        # find the settings, run NoiseXTerminator with them, save the project
+pi-denoise.sh --strength gentle ircut      # keep more of the faint light; or strong, for less noise
+pi-denoise.sh --report-only ircut          # only find and print them; nothing is saved
+```
+
+Noise reduction can't tell the faintest stars and nebula from noise, so it dims them too. The script adds
+made-up ones of known brightness to a copy of the image in memory, in empty places, and compares what
+NoiseXTerminator leaves of them. It takes the most Denoise Intensity, and the most Denoise Color, that
+leave at least 75% of the light of faint stars and gray nebula and 65% of faint red nebula's (85% and 75% with
+`gentle`, 65% and 55% with `strong`). It prints every trial with its figures. `--intensity` and `--color` give
+a setting yourself.
+
+### pi-stars.sh
+
+```
+pi-stars.sh ircut duo        # adds ircut_starless, ircut_stars, duo_starless and duo_stars
+```
+
+The image itself stays as it is. On a linear image the two new ones add up to it again; on a stretched one
+the stars are unscreened instead. The script looks at the 60 brightest stars and says which left a glow in
+the starless image, for you to touch up.
+
+### pi-batch.sh
+
+A batch is a list of these processes, each with its settings, that run one after another on each image. The
+project is opened and saved once for all of them. Put one together on pyx's page: under
+**Target**, at the top, tick the images and say what each is; then set up a process and press **Add to batch**. The batch's
+own form reorders, edits, switches off and removes steps, and saves the batch by name:
+
+```
+pi-batch.sh "My usual" ircut:broad duo:dual
+```
+
+A setting left automatic is worked out afresh for each image. If a step fails on an image, that image keeps what
+worked before it and gets no further steps; the other images go on. `pi-batch.sh --help` has the file format.
+
+The processes are JavaScript modules in `pjsr/process/`, listed with their settings in
+`pjsr/processes.json`; a script such as `pi-sharpen.sh` runs a batch of one. The tools they can use (now
+BlurXTerminator, NoiseXTerminator and StarXTerminator) are in `pjsr/engines.js`, and `--engine` chooses one.
 
 ### pi-process-history.sh
 

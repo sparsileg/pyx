@@ -97,18 +97,28 @@ def parsing(work):
     ha = {o["long"]: o for o in prep["options"]}
     check("Gradient and color correction's Ha removal", prep["title"] == "Gradient and color correction" and ha["--ha-strength"]["value"] == "PCT"
           and not ha["--ha-removal"].get("invert") and ha["--no-bxt"].get("invert"), prep["title"])
-    check("ask and needs hints", ha["--narrowband"].get("ask") and ha["--ha-removal"].get("needs") == ["--narrowband"]
-          and ha["--ha-strength"].get("needs") == ["--ha-removal"]
-          and ha["--bandwidth"].get("needs") == ["--narrowband"] and ha["--no-spcc"].get("invert")
+    check("needs hints", ha["--ha-strength"].get("needs") == ["--ha-removal"]
+          and ha["--no-spcc"].get("invert")
           and ha["--scale"].get("needs") == ["--no-mgc"] and ha["--no-mgc"].get("invert"))
     sl.shown_defaults(prep, {"PI_DUO_BANDWIDTH": "15 35"})
     check("the bandwidth field shows the config's", ha["--bandwidth"]["shown"] == "15 35", ha["--bandwidth"])
 
     sh = by["pi-sharpen.sh"]
     so = {o["long"]: o for o in sh["options"]}
-    check("Sharpening's form", sh["title"] == "Sharpening" and so["--cluster"].get("ask")
-          and so["--min-star"]["choices"] == ["1.4", "1.5", "1.8", "2.0"]
+    check("Sharpening's form", sh["title"] == "Sharpening" and so["--min-star"]["choices"] == ["1.4", "1.5", "1.8", "2.0"]
           and all(so[o].get("fresh") for o in ("--stars", "--halos", "--nebula", "--report-only")), so["--min-star"])
+
+    process = ["pi-mgc.sh", "pi-sharpen.sh", "pi-denoise.sh", "pi-stars.sh", "pi-batch.sh"]
+    check("the processes, in the order they are used, under one heading",
+          [s["name"] for s in scripts if s["name"] in process] == process and by["pi-mgc.sh"]["section"] == "Process")
+    check("target hint: the images and what they are come from the top of the page",
+          all(by[n]["target"] and [f["long"] for f in by[n]["options"] if f.get("target")]
+              == ["--narrowband", "--bandwidth", "--object"]
+              and [a["name"] for a in by[n]["args"] if a.get("target")] == ["VIEW"] for n in process)
+          and not by["pi-wbpp.sh"]["target"])
+    check("batch hint", [n for n in by if by[n]["batch"]] == ["pi-batch.sh"])
+    check("a tool can be chosen for each process that has one",
+          all(any(o["long"] == "--engine" and o["choices"] for o in by[n]["options"]) for n in process[:-1]))
 
     sc = by["pi-new-session.sh"]
     p = sl.split_command(sc, ["-T", "-20", "--exposure=300", "P", "duo", "--bogus"])
@@ -132,7 +142,9 @@ def parsing(work):
                        ("#gui option --alpha fill=moon", "unknown fill"),
                        ("#gui order soon", "whole number"),
                        ("#gui option --beta required", "takes no value"),
-                       ("#gui option --beta ask", "ask is for"),
+                       ("#gui option --beta ask", "ask"),
+                       ("#gui target", "#gui target is for"),
+                       ("#gui batch", "#gui batch is for"),
                        ("#gui option --alpha needs=--gamma", "not an option"),
                        ("#gui option --beta needs=--alpha", "take no value"),
                        ("#gui choice --alpha zz \"x\"", "isn't one of"),
@@ -151,6 +163,41 @@ def parsing(work):
     r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "lib", "gui", "scripts.py"), bad],
                        capture_output=True, text=True)
     check("scripts.py exits 1 on a bad hint", r.returncode == 1 and "error:" in r.stderr)
+
+
+# --- a project's images, and batches ---------------------------------------------------------
+def batches(work, call):
+    px = os.path.join(work, "t.pxiproject")
+    os.makedirs(px)
+    window = '<ImageWindow x="1"><keyword name="FILTER" value="{}"/><MainView id="{}"/></ImageWindow>'
+    with open(os.path.join(px, "project.xosm"), "w") as f:
+        f.write("<xosm>" + "".join(window.format(*w) for w in [
+            ("'duo'", "a"), ("'ircut'", "b_duo"), ("", "MasterLight_ircut"), ("", "Image01")]) + "</xosm>")
+    code, d = call("/api/project", {"path": px})
+    images = d.get("images") or call("/api/project")[1].get("images")
+    check("a project's images, with a likely type from the filter, else the name",
+          [(i["id"], i["type"]) for i in images or []]
+          == [("a", "dual"), ("b_duo", "broad"), ("MasterLight_ircut", "broad"), ("Image01", "")], (code, d))
+    steps = [{"process": "star-removal", "args": []}, {"process": "denoise", "args": ["--strength", "gentle"], "on": False}]
+    code, d = call("/api/batch", {"name": "", "steps": steps})
+    check("a batch from the page's steps", code == 200 and os.path.isfile(d["path"])
+          and [s["title"] for s in d["steps"]] == ["Star removal", "Noise reduction"]
+          and d["steps"][1]["args"] == ["--strength", "gentle"] and d["steps"][1]["on"] is False, d)
+    same = call("/api/batch", {"name": "", "steps": steps})[1]
+    check("the same batch is the same file", same.get("path") == d.get("path"), same)
+    check("a batch shown again from its file", call("/api/batch?which=" + d["path"])[1].get("steps") == d["steps"])
+    check("a batch file elsewhere is refused", call("/api/batch?which=/etc/passwd")[0] == 400)
+    check("a wrong setting is refused", call("/api/batch", {"name": "", "steps": [
+        {"process": "denoise", "args": ["--strength", "huge"]}]})[0] == 400)
+    save = {"name": "My usual", "steps": steps}
+    check("a batch saved by name", call("/api/batch/save", save)[0] == 200
+          and call("/api/batches")[1].get("names") == ["My usual"])
+    check("a saved batch isn't replaced unasked", call("/api/batch/save", save)[0] == 409
+          and call("/api/batch/save", dict(save, replace=True))[0] == 200)
+    check("a batch's name can't leave the folder", call("/api/batch/save", dict(save, name="../x"))[0] == 400)
+    check("a saved batch deleted", call("/api/batch/delete", {"name": "My usual"})[0] == 200
+          and call("/api/batches")[1].get("names") == [])
+    call("/api/project", {"path": ""})
 
 
 # --- the server -----------------------------------------------------------------------------
@@ -202,6 +249,7 @@ def server(work):
         check("remembered values in the config folder", os.path.isfile(
             os.path.join(env["XDG_CONFIG_HOME"], "pyx", "gui-prefs.json")))
         check("prefs need set", call("/api/prefs", {"x": 1})[0] == 400)
+        batches(work, call)
         code, d = call("/api/run", {"cmd": "ls /", "cwd": work})
         check("only bin/ scripts run", code == 400 and "not one of the scripts" in d.get("error", ""))
 

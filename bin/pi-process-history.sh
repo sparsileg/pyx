@@ -24,7 +24,7 @@
 # 3 PixInsight could not give the defaults.
 
 #gui title "Process history"
-#gui order 55
+#gui order 58
 #gui section "Finish"
 #gui arg PROJECT folder
 #gui project PROJECT

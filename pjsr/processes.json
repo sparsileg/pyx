@@ -1,0 +1,56 @@
+{
+  "gradient-color": {
+    "title": "Gradient and color correction",
+    "script": "pi-mgc.sh",
+    "rank": 1,
+    "timeout": 1800,
+    "settings": [
+      { "key": "solve", "option": "--no-solve", "type": "on" },
+      { "key": "correctBlur", "option": "--no-bxt", "type": "on" },
+      { "key": "engine", "option": "--engine", "type": "choice", "choices": ["bxt"], "default": "bxt", "needs": "correctBlur" },
+      { "key": "haRemoval", "option": "--ha-removal", "type": "off" },
+      { "key": "haStrength", "option": "--ha-strength", "type": "number", "min": 1, "max": 100, "whole": true, "needs": "haRemoval" },
+      { "key": "spfc", "option": "--no-spfc", "type": "on" },
+      { "key": "mgc", "option": "--no-mgc", "type": "on" },
+      { "key": "mgcScale", "option": "--scale", "type": "choice", "choices": [128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192], "default": 1024, "needs": "mgc" },
+      { "key": "spcc", "option": "--no-spcc", "type": "on" }
+    ]
+  },
+  "sharpen": {
+    "title": "Sharpening",
+    "script": "pi-sharpen.sh",
+    "rank": 2,
+    "timeout": 3600,
+    "settings": [
+      { "key": "engine", "option": "--engine", "type": "choice", "choices": ["bxt"], "default": "bxt" },
+      { "key": "minStar", "option": "--min-star", "type": "choice", "choices": [1.4, 1.5, 1.8, 2.0], "default": 1.5 },
+      { "key": "stars", "option": "--stars", "type": "number", "min": 0, "max": 0.7 },
+      { "key": "halos", "option": "--halos", "type": "number", "min": -0.5, "max": 0.5 },
+      { "key": "nebula", "option": "--nebula", "type": "number", "min": 0, "max": 1 },
+      { "key": "reportOnly", "option": "--report-only", "type": "off" }
+    ]
+  },
+  "denoise": {
+    "title": "Noise reduction",
+    "script": "pi-denoise.sh",
+    "rank": 3,
+    "timeout": 3600,
+    "settings": [
+      { "key": "engine", "option": "--engine", "type": "choice", "choices": ["nxt"], "default": "nxt" },
+      { "key": "strength", "option": "--strength", "type": "choice", "choices": ["gentle", "normal", "strong"], "default": "normal" },
+      { "key": "intensity", "option": "--intensity", "type": "number", "min": 0, "max": 1 },
+      { "key": "color", "option": "--color", "type": "number", "min": 0, "max": 1 },
+      { "key": "reportOnly", "option": "--report-only", "type": "off" }
+    ]
+  },
+  "star-removal": {
+    "title": "Star removal",
+    "script": "pi-stars.sh",
+    "rank": 4,
+    "timeout": 1800,
+    "settings": [
+      { "key": "engine", "option": "--engine", "type": "choice", "choices": ["sxt"], "default": "sxt" },
+      { "key": "starsImage", "option": "--no-stars-image", "type": "on" }
+    ]
+  }
+}

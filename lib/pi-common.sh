@@ -137,16 +137,15 @@ pis_project_open_note() {
   echo "      before this saves the project, then open it again; saving it there would undo this." >&2
 }
 
-# pis_project_job DIR TIMEOUT_S ADD_JSON CORRECT_JSON [KEY VALUE]... — run pjsr/correct.js (which
-# describes ADD, CORRECT and the keys) on PI_PROJECT in a hidden PixInsight, with DIR for its
-# files. The project is saved beside the old one, and takes its place only when the job went
-# well and every image is in it; otherwise the project is left as it was. Prints what was done.
-# Returns 0 ok, 3 when the project was not changed, with the reason in project_error. The job's
-# result is DIR/project.json. With project_save=false the project is only read: not saved, not replaced.
+# pis_project_job DIR TIMEOUT_S JOB_JSON — run a job (as pjsr/core.js describes it) on PI_PROJECT in a hidden
+# PixInsight, with DIR for its files. The project is saved beside the old one, and takes its place only
+# when the job changed something in it and every image is in it; otherwise the project is left as it was.
+# Prints what was done. Returns 0 ok, even when a step failed on an image if something else worked
+# (project_failed: how many), and 3 when the project was not changed, with the reason in project_error.
+# A job that only reports leaves the project alone too, and returns 0. The job's result is DIR/project.json.
 pis_project_job() {
-  local dir=$1 timeout=$2 add=$3 correct=$4 parent name new old id n i cfg result by job
-  shift 4
-  project_error=""
+  local dir=$1 timeout=$2 parent name new old id n i cfg result by job changed saves
+  project_error="" project_failed=0
   parent=$(dirname "$PI_PROJECT") name=$(basename "$PI_PROJECT" .pxiproject)
   new=$parent/.$name.pyx-new.pxiproject old=$parent/.$name.pyx-old.pxiproject
   result=$dir/project.json
@@ -154,32 +153,50 @@ pis_project_job() {
   job=$dir/pyx-${by%.sh}.js   # an image's history names it, for the ImageSolver step
   rm -rf -- "$new"   # left by a run that was stopped
   project_new=$new   # for the caller's exit trap: pis_project_cleanup
-  cfg=$(printf '#engine v8\n%s\nCFG.add = %s;\nCFG.correct = %s;\n' \
-    "$(pis_cfg_line "$@" runBy "pyx, $by" resultPath "$result" progressPath "$dir/project-progress")" "$add" "$correct")
+  cfg=$(python3 -I -c '
+import json, sys
+job = json.load(open(sys.argv[1]))
+job.update(runBy="pyx, " + sys.argv[2], resultPath=sys.argv[3], progressPath=sys.argv[4])
+print("#engine v8\nvar CFG = " + json.dumps(job) + ";")' "$3" "$by" "$result" "$dir/project-progress")
   { echo "$cfg"; cat "$PIS_ROOT/pjsr/open-images.js"; } >"$dir/open.js"
-  { echo "$cfg"; cat "$PIS_ROOT/pjsr/slot1-databases.js" "$PIS_ROOT/pjsr/ha-removal.js" "$PIS_ROOT/pjsr/background.js" \
-      "$PIS_ROOT/pjsr/sharpen.js" "$PIS_ROOT/pjsr/correct.js"; } >"$job"
-  n=$(python3 -I -c 'import json, sys; print(len(json.loads(sys.argv[1])))' "$add")
+  { echo "$cfg"
+    (cd "$PIS_ROOT/pjsr" && cat slot1-databases.js ha-removal.js background.js sharpen.js noise.js engines.js \
+       core.js process/*.js run-batch.js); } >"$job"
+  # How many images it adds, and whether it can change the project: not when every step only reports.
+  read -r n saves < <(python3 -I -c '
+import json, sys
+j = json.load(open(sys.argv[1]))
+print(len(j["add"]), "false" if not j["add"] and all(s["settings"].get("reportOnly") for s in j["steps"]) else "true")' "$3")
   # PixInsight's own commands: load the project, run the job, save it as a new copy. The copy is
   # saved even when the job fails (a command script can't stop part way); it is then thrown away.
   { printf 'project load "%s"\n' "$PI_PROJECT"
     ((n == 0)) || printf 'run "%s"\n' "$dir/open.js"
     for ((i = 0; i < n; i++)); do echo "duplicate -i=pyx_new_$i pyx_src_$i"; done
     printf 'run "%s"\n' "$job"
-    [[ $project_save == false ]] || printf 'project save "%s"\n' "$new"; } >"$dir/project.scp"
+    [[ $saves == false ]] || printf 'project save "%s"\n' "$new"; } >"$dir/project.scp"
   if ! pis_run_pjsr "$dir/project.scp" "$result" "$timeout" "" "$dir/project.log" "$dir/project-progress"; then
     project_error="PixInsight gave no result"
-  elif ! pis_project_report "$result"; then
+  elif ! python3 -I "$PIS_ROOT/lib/batch.py" report "$result"; then
     project_error=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("error"))' "$result")
-  elif [[ $project_save == false ]]; then
-    return 0
   else
+    { read -r changed project_failed; IFS= read -r project_error; } < <(python3 -I -c '
+import json, sys
+r = json.load(open(sys.argv[1]))
+print("true" if r["changed"] else "false", len(r["failed"]))
+print(r["failed"][0]["title"] + " on " + r["failed"][0]["view"] + ": " + " ".join(r["failed"][0]["error"].split())
+      if r["failed"] and not r["changed"] else "")' "$result")
+    if [[ $changed == false ]]; then
+      pis_project_cleanup
+      [[ -z $project_error ]] || return 3
+      return 0
+    fi
     while IFS= read -r id; do
       [[ -f $new/project.xosm ]] && grep -q "<MainView id=\"$id\"" "$new/project.xosm" \
         || project_error="PixInsight didn't save the project"
     done < <({ pis_project_views; python3 -I -c '
 import json, sys
-for a in json.load(open(sys.argv[1]))["added"]: print(a["id"])' "$result"; })
+r = json.load(open(sys.argv[1]))
+for i in [a["id"] for a in r["added"]] + r["created"]: print(i)' "$result"; })
   fi
   if [[ -z $project_error ]]; then
     if mv -- "$PI_PROJECT" "$old"; then
@@ -190,88 +207,64 @@ for a in json.load(open(sys.argv[1]))["added"]: print(a["id"])' "$result"; })
   pis_project_cleanup
   [[ -z $project_error ]] || return 3
 }
-project_new="" project_save=true
+project_new="" project_failed=0
 pis_project_cleanup() { [[ -z $project_new || ! -d $project_new ]] || rm -rf -- "$project_new"; }
 
-# pis_project_report RESULT — print what pjsr/correct.js did; 1 when it failed.
-pis_project_report() {
-  python3 -I - "$1" <<'PY'
-import json, os, sys
-r = json.load(open(sys.argv[1]))
-def console(log):
-    print("PixInsight's console, last lines:\n" + log, file=sys.stderr)
-def trials(rows, before):
-    """The trials of a sharpening search, one a line, in the order they were run."""
-    print("    trial  stars  halos  nebula  star size  haze left  nebula detail  sky noise  ring  result")
-    for n, t in enumerate(rows, 1):
-        haze = f"{100 * t['haze'] / before['haze']:.0f}%" if before and before["haze"] else "-"
-        detail = f"{1e6 * t['detail']:.3f}" if t.get("detail") is not None else "-"
-        print(f"    {n:5}  {t['stars']:5g}  {t['halos']:5g}  {t['nebula']:6g}  {t['fwhm']:6.2f} px  {haze:>9}  {detail:>13}  "
-              f"{100 * t['noise']:+8.1f}%  {100 * t['ring']['depth']:3.0f}%  {t['verdict'] or 'passed'}")
-    print("    (star size: FWHM; nebula detail: in millionths; ring: the deepest new dark ring around a star, 100% being the limit)")
-if not r.get("ok"):
-    if r.get("trials"):
-        trials(r["trials"], None)
-    print(f"error: {r.get('error')}", file=sys.stderr)
-    if r.get("log"):
-        console(r["log"])
-    sys.exit(1)
-for a in r["added"]:
-    print(f"  {a['id']}: added from {os.path.basename(a['path'])}")
-for s in r["steps"]:
-    extra = f" ({', '.join(s['filters'])}; catalog {s.get('catalog')})" if s.get("filters") else ""
-    print(f"  {s['view']}: {s['name']}, {s['seconds']:.0f} s{extra}")
-    for name, c in s.get("ha", {}).items():
-        print(f"    {name}: weight {c['weight']:.3f}, {c['strength']:.0f}% of it applied, {c['applied']:.3f}; middle half of the "
-              f"{c['tiles']} areas measured: {c['low']:.2f} to {c['high']:.2f}")
-        chosen = c.get("chosen")
-        if chosen:
-            print(f"      {c['strength']:.0f}% is " + ("all of it: it leaves no dark hole in bright nebula"
-                  if c["strength"] == 100 else "the least pyx applies" if chosen["holes"] else
-                  "the most that leaves no dark hole in bright nebula"))
-            left = []
-            if chosen["spots"]:
-                left.append(f"{chosen['spots']} dark spot{'s' * (chosen['spots'] > 1)} in faint nebula, "
-                            f"{100 * chosen['area']:.2f}% of the image")
-            if chosen["stars"]:
-                left.append(f"{chosen['stars']} bright red star{'s' * (chosen['stars'] > 1)} gone dark")
-            if left:
-                print("      ignored: " + "; ".join(left))
-            if chosen["holes"]:
-                print(f"    warning: {name} still has {chosen['holes']} dark hole{'s' * (chosen['holes'] > 1)} in "
-                      "bright nebula; look at it, and give a lower strength if it shows", file=sys.stderr)
-        if c["wide"]:
-            print(f"    warning: {name}'s weights differ a lot over the image (OIII along with the Ha, or uneven "
-                  "dust), so no single one is right for all of it", file=sys.stderr)
-    if s.get("sharpen"):
-        c = s["sharpen"]
-        if c["trials"]:
-            trials(c["trials"], c["before"])
-        def how(k): return " (given)" if k in c["given"] else ""
-        print(f"    {'used' if c['applied'] else 'would use'}: Sharpen Stars {c['stars']:g}{how('stars')}, Adjust Star Halos "
-              f"{c['halos']:g}{how('halos')}, Sharpen Nonstellar {c['nebula']:g}{how('nebula')}; PSF {c['psf']}")
-        best = [t for t in c["trials"] if t["verdict"] == "chosen"]
-        if best:
-            print(f"    star size {c['before']['fwhm']:.2f} to {best[0]['fwhm']:.2f} pixels")
-    for c in s.get("mgc", []):
-        print(f"    {c['channel']} ({c['filter']}): scale factor {c['scale']:.3f}, "
-              f"correlation with MARS {c['correlation']:.3f}")
-    if s.get("skipped"):
-        print(f"    skipped: {s['skipped']}")
-    if s.get("spcc"):
-        c = s["spcc"]
-        def levels(a): return " / ".join(f"{1e6 * v:.0f}" for v in a)
-        print(f"    white reference: {c['white']}; factors red / green / blue: {' / '.join(c['factors'])}")
-        print(f"    background: {c['size']} x {c['size']} pixels at x {c['x']}, y {c['y']}; red / green / blue, in "
-              f"millionths: {levels(c['before'])} before, {levels(c['after'])} after")
-    for w in s.get("warnings", []):
-        print(f"    warning: {w}", file=sys.stderr)
-if r.get("gaia"):
-    print(f"  Gaia databases, as in the usual PixInsight: {', '.join(r['gaia'])}")
-for f in r["failed"]:
-    print(f"failed: {f['error']}; {f['view']} is left without the corrections", file=sys.stderr)
-    console(f["log"])
-PY
+# pis_process PROCESS "$@" — the whole of a script that runs one of pyx's processes (its name in
+# pjsr/processes.json), or, with "batch", a batch of them, on images of the project: options, checks,
+# dry run, job and report. The script itself has only its help and the page's hints.
+pis_process() {
+  local process=$1 a dry timeout copies line largest tmp code=0 level outcome v missing=()
+  shift
+  usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
+  for a in "$@"; do [[ $a != -h && $a != --help ]] || { usage; exit 0; }; done
+  pis_load_config
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/pyx-process.XXXXXX")
+  # shellcheck disable=SC2064  # tmp is local: its value now
+  trap "rm -rf '$tmp'; pis_project_cleanup" EXIT
+  batch() { PIS_CONFIG_DIR=$(dirname "$PIS_CONFIG") PI_DUO_BANDWIDTH=${PI_DUO_BANDWIDTH:-} python3 -I "$PIS_ROOT/lib/batch.py" "$@"; }
+  line=$(batch job "$process" "$tmp/job.json" "$@" 2>"$tmp/error") || code=$?
+  ((code != 64)) || usage >&2
+  ((code == 0)) || pis_die "$(<"$tmp/error")"
+  cat "$tmp/error" >&2
+  read -r dry timeout copies <<<"$line"
+  pis_require
+  pis_project
+  pis_project_check
+
+  echo "Project: $PI_PROJECT"
+  while IFS= read -r v; do
+    pis_project_views | grep -xF -- "$v" >/dev/null || missing+=("$v")
+  done < <(batch views "$tmp/job.json")
+  if ((${#missing[@]})); then
+    echo "error: the project has no image ${missing[0]}; its images:" >&2
+    pis_project_views | sed 's/^/  /' >&2
+    pis_result bad "The project has no image ${missing[0]}"
+    exit 2
+  fi
+  if ((copies > 0)); then
+    # An image is at most about as large as the project's largest file.
+    largest=$(find "$PI_PROJECT" -type f -printf '%s\n' | sort -n | tail -1)
+    pis_project_room $((largest * copies)) || pis_die "$room_error"
+  fi
+  if [[ $dry == true ]]; then
+    batch plan "$tmp/job.json" dry
+    pis_result ok "Dry run: $(batch plan "$tmp/job.json" dry | paste -sd ' ')"
+    exit 0
+  fi
+
+  ((copies == 0)) || pis_project_open_note
+  batch plan "$tmp/job.json" run
+  if ! pis_project_job "$tmp" "$timeout" "$tmp/job.json"; then
+    echo "error: not done, the project is as it was: $project_error" >&2
+    pis_result bad "Not done, the project is as it was: $project_error"
+    exit 3
+  fi
+  read -r level outcome < <(batch outcome "$tmp/project.json" "$tmp/job.json")
+  echo "Done. $outcome."
+  pis_result "$level" "$outcome"
+  ((project_failed == 0)) || exit 4
+  exit 0
 }
 
 pis_require() {

@@ -2,42 +2,47 @@
 # pi-mgc.sh — correct an image's gradients and colours in the PixInsight project, with the steps that come
 # first: ImageSolver, BlurXTerminator (correct only), Ha removal if asked for,
 # SpectrophotometricFluxCalibration, MultiscaleGradientCorrection, then
-# SpectrophotometricColorCalibration, run on the image VIEW, and the project saved with them in the
+# SpectrophotometricColorCalibration, run on each image VIEW, and the project saved with them in the
 # image's history.
 #
-# Usage: pi-mgc.sh [options] VIEW
-#   VIEW                   the image's identifier in the project, as in PixInsight's view list
-#                          (e.g. MasterLight_ircut)
+# Usage: pi-mgc.sh [options] VIEW...
+#   VIEW...                the images' identifiers in the project, as in PixInsight's view list
+#                          (e.g. MasterLight_ircut). An image can say what it is itself, and so differ
+#                          from the others: VIEW:broad, VIEW:dual, or VIEW:dual:15,35 with its bandwidths
+#       --narrowband       the images are from a dual-band filter (Ha and OIII); otherwise broadband
+#       --bandwidth NM     with --narrowband: the filter's bandwidths, Ha then OIII ("15 35"), or
+#                          one for both (default: the two in PI_DUO_BANDWIDTH, see
+#                          config.example, else PixInsight's, 3)
+#       --object TYPE      what the images are of: nebula, galaxy or cluster (default nebula)
 #       --no-solve         skip ImageSolver (a new astrometric solution)
 #       --no-bxt           skip BlurXTerminator (correct only)
-#       --ha-removal       take the Ha out of green and blue (see below); implies --narrowband
+#       --engine NAME      what corrects the blur; for now only bxt, BlurXTerminator
+#       --ha-removal       take the Ha out of green and blue (see below); implies --narrowband. An
+#                          image given as VIEW:broad is left out of it
 #       --ha-strength PCT  with --ha-removal: apply this much of the weights found, in percent
 #                          (default: chosen for green and blue each, see below). Without
 #                          --ha-removal: ignored
 #       --no-spfc          skip SpectrophotometricFluxCalibration
-#       --narrowband       the image is from a dual-band filter: SPFC and SPCC in narrowband mode, for Ha
-#                          (656.3 nm) and OIII (500.7 nm); otherwise broadband, with PixInsight's
-#                          default filters (the Sony colour sensor curves with a UV/IR-cut filter)
-#       --bandwidth NM     with --narrowband: the filter's bandwidths, Ha then OIII ("15 35"), or
-#                          one for both (default: the two in PI_DUO_BANDWIDTH, see
-#                          config.example, else PixInsight's, 3)
 #       --no-mgc           skip MultiscaleGradientCorrection
 #       --scale PX         MultiscaleGradientCorrection's gradient scale, in pixels: 128, 192, 256,
 #                          384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144 or 8192 (default 1024);
 #                          less follows finer gradients, but can take out real nebulosity.
 #                          With --no-mgc: ignored
 #       --no-spcc          skip SpectrophotometricColorCalibration and the stretch on screen
-#       --timeout S        give PixInsight up to S seconds (default 1800)
-#   -n, --dry-run          check the project and the image, and say what would be done
+#       --timeout S        give PixInsight up to S seconds (default 1800 an image)
+#   -n, --dry-run          check the project and the images, and say what would be done
 #   -h, --help
 #
 # The project is the one chosen at the top of pyx's page (PI_PROJECT; see config.example), so
-# the command names only the image. A hidden PixInsight loads the project, runs the steps on the
-# image, and saves the project beside the old one; only when everything worked does the new copy
+# the command names only the images. A hidden PixInsight loads the project, runs the steps on the
+# images, and saves the project beside the old one; only when that worked does the new copy
 # take the old one's place. So the project needs as much free space again on its drive while
 # this runs. Close the project in PixInsight first: if it is open there, saving it there later
 # would undo this. ImageSolver starts from the image's own coordinates and scale; SPFC needs the
-# solution, so with --no-solve the image must have one already (WBPP's masters do).
+# solution, so with --no-solve the image must have one already (WBPP's masters do). With
+# --narrowband, SPFC and SPCC run in narrowband mode, for Ha (656.3 nm) and OIII (500.7 nm); otherwise in
+# broadband, with PixInsight's default filters (the Sony colour sensor curves with a UV/IR-cut filter).
+# If a step fails on an image, that image is put back as it was, and the others go on.
 #
 # MultiscaleGradientCorrection compares the image with the MARS sky survey and finds the scale
 # factors itself. It needs SPFC's calibration: with --no-spfc the image must have one already. With
@@ -59,22 +64,21 @@
 # hole in bright nebula, and says what it chose and which dark spots it ignored: small ones in
 # faint nebula, and bright red stars.
 #
-# Exit codes: 0 ok, 1 usage/environment error, 2 the project has no such image, 3 PixInsight
-# or one of the steps failed (the project is left as it was).
+# Exit codes: 0 ok, 1 usage/environment error, 2 the project has no such image, 3 it failed (the project is
+# left as it was), 4 it failed on some images, and the project is saved with the others done.
 
 #gui title "Gradient and color correction"
 #gui order 52
 #gui section "Process"
 #gui pxproject
 #gui nocwd
-#gui arg VIEW view "label=Image"
+#gui target
 #gui option --no-solve invert "label=ImageSolve"
-#gui option --no-bxt invert "label=BlurXTerminator (correct only)"
-#gui option --narrowband ask "label=Dual-band image"
-#gui option --ha-removal needs=--narrowband "label=Ha removal"
+#gui option --no-bxt invert "label=Blur correction"
+#gui option --engine needs=--no-bxt default=bxt "choices=bxt:BlurXTerminator" "label=Blur correction tool"
+#gui option --ha-removal "label=Ha removal (dual-band images only)"
 #gui option --ha-strength needs=--ha-removal "label=Ha removal strength (%, empty: automatic)"
 #gui option --no-spfc invert "label=SPFC"
-#gui option --bandwidth needs=--narrowband "default=$PI_DUO_BANDWIDTH|3" "label=Filter bandwidth: Ha, OIII (nm)"
 #gui option --no-mgc invert "label=MGC"
 #gui option --scale needs=--no-mgc default=1024 "choices=128,192,256,384,512,768,1024,1536,2048,3072,4096,6144,8192" "label=MGC gradient scale (pixels)"
 #gui option --no-spcc invert "label=SPCC"
@@ -84,109 +88,7 @@
 set -euo pipefail
 # shellcheck source=../lib/pi-common.sh
 source "$(dirname "$(realpath "$0")")/../lib/pi-common.sh"
-pis_load_config
-
-usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
-
-solve=true bxt=true ha=false strength="" spfc=true narrowband=false bandwidth="" mgc=true scale=1024 spcc=true timeout=1800 dry=false args=()
-while (($#)); do
-  case "$1" in
-    --no-solve)    solve=false; shift ;;
-    --no-bxt)      bxt=false; shift ;;
-    --ha-removal)  ha=true; shift ;;
-    --ha-strength) pis_need_value "$@"; strength=$2; shift 2 ;;
-    --no-spfc)     spfc=false; shift ;;
-    --narrowband)  narrowband=true; shift ;;
-    --bandwidth)   pis_need_value "$@"; bandwidth=$2; shift 2 ;;
-    --no-mgc)      mgc=false; shift ;;
-    --scale)       pis_need_value "$@"; scale=$2; shift 2 ;;
-    --no-spcc)     spcc=false; shift ;;
-    --timeout)     pis_need_value "$@"; timeout=$2; shift 2 ;;
-    -n|--dry-run)  dry=true; shift ;;
-    -h|--help)     usage; exit 0 ;;
-    -*)            usage >&2; pis_die "unknown option: $1" ;;
-    *)             args+=("$1"); shift ;;
-  esac
-done
-((${#args[@]} == 1)) || { usage >&2; pis_die "give one image identifier"; }
-view=${args[0]}
-[[ $view =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || pis_die "not an image identifier: $view (letters, digits and _)"
-[[ $solve == true || $bxt == true || $ha == true || $spfc == true || $mgc == true || $spcc == true ]] \
-  || pis_die "--no-solve, --no-bxt, --no-spfc, --no-mgc and --no-spcc: nothing to do"
-if [[ $ha == true ]]; then narrowband=true; else strength=""; fi
-if [[ -n $strength ]]; then
-  [[ $strength =~ ^[1-9][0-9]?$|^100$ ]] || pis_die "--ha-strength: a percentage from 1 to 100, not $strength"
-fi
-[[ $mgc == false || $scale =~ ^(128|192|256|384|512|768|1024|1536|2048|3072|4096|6144|8192)$ ]] \
-  || pis_die "--scale: one of 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144 and 8192, not $scale"
-[[ $timeout =~ ^[1-9][0-9]*$ ]] || pis_die "--timeout: a number of seconds, not $timeout"
-ha_width="" oiii_width=""
-if [[ -n $bandwidth ]]; then
-  [[ $narrowband == true ]] || pis_die "--bandwidth is for --narrowband"
-  [[ $bandwidth =~ ^\ *([0-9]+(\.[0-9]+)?)(\ *[,\ ]\ *([0-9]+(\.[0-9]+)?))?\ *$ ]] \
-    || pis_die "--bandwidth: nanometres, one number or two (Ha then OIII, such as \"15 35\"), not $bandwidth"
-  ha_width=${BASH_REMATCH[1]} oiii_width=${BASH_REMATCH[4]:-${BASH_REMATCH[1]}}
-elif [[ $narrowband == true ]]; then
-  pis_duo_bandwidth
-fi
-pis_require
-pis_project
-pis_project_check
-
-echo "Project: $PI_PROJECT"
-mapfile -t views < <(pis_project_views)
-found=false
-for v in "${views[@]}"; do [[ $v == "$view" ]] && found=true; done
-if [[ $found != true ]]; then
-  echo "error: the project has no image $view; its images:" >&2
-  printf '  %s\n' "${views[@]}" >&2
-  pis_result bad "The project has no image $view"
-  exit 2
-fi
-
-steps=()
-[[ $solve == true ]] && steps+=("ImageSolver")
-[[ $bxt == true ]] && steps+=("BlurXTerminator (correct only)")
-[[ $ha == true ]] && steps+=("Ha removal (${strength:-automatic strength}${strength:+%})")
-if [[ $spfc == true ]]; then
-  if [[ $narrowband == true ]]; then steps+=("SPFC, narrowband${ha_width:+ (Ha $ha_width nm, OIII $oiii_width nm)}")
-  else steps+=("SPFC, broadband"); fi
-fi
-if [[ $mgc == true ]]; then
-  if [[ $narrowband == true ]]; then steps+=("MGC, dual narrowband (scale $scale)")
-  else steps+=("MGC (scale $scale)"); fi
-fi
-if [[ $spcc == true ]]; then
-  if [[ $narrowband == true ]]; then steps+=("SPCC, narrowband"); else steps+=("SPCC, broadband"); fi
-fi
-plan=$(printf '%s, then ' "${steps[@]}"); plan=${plan%, then }
-
-# BlurXTerminator, Ha removal, MGC and SPCC each keep the image as it was in the history: about as much
-# again as the project's largest file.
-largest=$(find "$PI_PROJECT" -type f -printf '%s\n' | sort -n | tail -1)
-kept=0
-for on in "$bxt" "$ha" "$mgc" "$spcc"; do [[ $on == false ]] || kept=$((kept + 1)); done
-pis_project_room "$((largest * (kept > 0 ? kept : 1)))" || pis_die "$room_error"
-
-if [[ $dry == true ]]; then
-  echo "Would run on $view: $plan; then save the project."
-  pis_result ok "Dry run: $view is in the project; would run $plan"
-  exit 0
-fi
-
-pis_project_open_note
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/correct.XXXXXX")
-trap 'rm -rf "$tmp"; pis_project_cleanup' EXIT
-
-echo "Running on $view: $plan."
-if ! pis_project_job "$tmp" "$timeout" "[]" "[{\"view\": \"$view\", \"narrowband\": $narrowband}]" \
-     solve "$solve" bxt "$bxt" haRemoval "$ha" haStrength "$strength" spfc "$spfc" haWidth "$ha_width" oiiiWidth "$oiii_width" \
-     mgc "$mgc" mgcScale "$scale" spcc "$spcc"; then
-  echo "error: not done, the project is as it was: $project_error" >&2
-  pis_result bad "Not done, the project is as it was: $project_error"
-  exit 3
-fi
-echo "Saved the project, with $plan in $view's history."
-pis_result ok "$view: $plan; project saved"
-exit 0
+pis_process gradient-color "$@"
+# shellcheck disable=SC2317  # pis_process exits; this is in case it ever returns
+exit
 }

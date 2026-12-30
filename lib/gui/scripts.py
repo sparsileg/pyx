@@ -6,11 +6,9 @@ Each bin/pi-*.sh describes itself in its help block (line 2 to the first blank l
   - the option lines just under it: "  -x, --long VALUE   description (default: ...)"
   - "Exit codes: 0 ok, 1 ..., 2 ..."
 and, optionally, in "#gui" hint lines after the help block (see docs/gui-design.md):
-  #gui arg NAME [folder|file|view] [choices=a,b] [fresh] [default=TEXT] ["label=Words"] [cwd]
+  #gui arg NAME [folder|file] [choices=a,b] [fresh] [default=TEXT] ["label=Words"] [cwd]
                      cwd: an optional folder argument that defaults to the folder the script
-                     runs in; the form shows one field for both (the folder it runs in);
-                     view: an image's identifier in the PixInsight project (#gui pxproject):
-                     a dropdown of the project's images (also for an option taking a value)
+                     runs in; the form shows one field for both (the folder it runs in)
   #gui option --long [folder|file] [choices=a,b] [repeat] [fresh] [fill=NAME] [default=TEXT]
                      ["label=Words"] [top] [required] [invert] [other]
                      label=: the field's name in the form (else one made from --long or NAME);
@@ -20,8 +18,6 @@ and, optionally, in "#gui" hint lines after the help block (see docs/gui-design.
                      (Custom… in the form);
                      needs=--a,--b: the field is shown only while those switches say Yes (or it
                      has a value); setting one to No clears it;
-                     ask: for a flag that says what the script's view argument is: a Yes/No
-                     under that argument that must be answered, afresh for each image chosen;
                      invert: for a --no-x flag, a box ticked by default, labelled positively;
                      unticking it gives the flag;
                      the form keeps each field's last value, except:
@@ -43,6 +39,12 @@ and, optionally, in "#gui" hint lines after the help block (see docs/gui-design.
                                                 top of the page (PI_PROJECT): the form shows it,
                                                 and one job at a time works on it
   #gui pxproject --long                         the same, but only when --long is given
+  #gui target                                   it works on images of that project: its argument
+                                                VIEW and its options --narrowband, --bandwidth
+                                                and --object are set in the page's Target strip,
+                                                which all such scripts share, not in the form
+  #gui batch                                    its argument BATCH is the batch put together on
+                                                the page
   #gui nocwd                                    it doesn't matter where it runs: no run-in
                                                 folder in the form; jobs run in the home folder
   #gui task "Name" --opt VALUE ...              an entry of the Task dropdown
@@ -67,7 +69,7 @@ import sys
 OPTION_RE = re.compile(r"^\s+(?:-(\w), )?(--[A-Za-z0-9][\w-]*)"
                        r"(?: ([A-Z][A-Z0-9_.]*(?:\.\.\.)?))?(?:\s+(.*))?$")
 DEFAULT_RE = re.compile(r"\(default:?\s+([^()]*(?:\([^()]*\)[^()]*)*)\)")
-HINT_WORDS = {"arg", "option", "one-of", "confirm", "omit", "project", "task", "hide", "order",
+HINT_WORDS = {"target", "batch", "arg", "option", "one-of", "confirm", "omit", "project", "task", "hide", "order",
               "title", "section", "choice", "nocwd", "pxproject"}
 # night: the date (YYYYMMDD) of this night's dusk: today, or before noon, yesterday; year: this year
 FILLS = {"night", "year", "default"}
@@ -206,7 +208,7 @@ def parse_script(path):
     script = {"name": name, "summary": summary, "help": "\n".join(help_lines),
               "args": args, "options": options, "exit_codes": parse_exit_codes(help_lines),
               "one_of": [], "confirm": {}, "tasks": [], "project": None, "hide": False,
-              "nocwd": False, "pxproject": False, "order": 100, "title": "", "section": None}
+              "nocwd": False, "target": False, "batch": False, "pxproject": False, "order": 100, "title": "", "section": None}
     apply_hints(script, rest)
     return script
 
@@ -227,8 +229,6 @@ def apply_hints(script, lines):
         for w in words:
             if w in ("folder", "file"):
                 target["pick"] = w
-            elif w == "view":
-                target["view"] = True
             elif w == "repeat" and "long" in target:
                 target[w] = True
             elif w == "cwd" and "long" not in target:
@@ -243,8 +243,6 @@ def apply_hints(script, lines):
                 if w[5:] not in FILLS:
                     raise ScriptError(f"{name}: {where}: unknown fill (one of {', '.join(sorted(FILLS))})")
                 target["fill"] = w[5:]
-            elif w == "ask" and "long" in target:
-                target["ask"] = True
             elif w.startswith("needs=") and "long" in target:
                 target["needs"] = [opt(x, where)["long"] for x in w[6:].split(",")]
             elif w.startswith("choices="):
@@ -286,8 +284,6 @@ def apply_hints(script, lines):
                 raise ScriptError(f"{name}: {where}: other is for an option with choices=")
             if o.get("invert") and o["value"]:
                 raise ScriptError(f"{name}: {where}: invert is for an option that takes no value")
-            if o.get("ask") and (o["value"] or o.get("invert") or not any(a.get("view") for a in script["args"])):
-                raise ScriptError(f"{name}: {where}: ask is for a plain flag of a script with a view argument (give that hint first)")
             for w in o.get("needs", []):
                 if opts[w]["value"] or w == o["long"]:
                     raise ScriptError(f"{name}: {where}: needs= names other options, ones that take no value")
@@ -341,10 +337,10 @@ def apply_hints(script, lines):
             if len(words) > 1:
                 raise ScriptError(f"{name}: {where}: pxproject takes at most one option")
             script["pxproject"] = opt(words[0], where)["long"] if words else True
-        elif kind == "nocwd":
+        elif kind in ("nocwd", "target", "batch"):
             if words:
-                raise ScriptError(f"{name}: {where}: nocwd takes nothing after it")
-            script["nocwd"] = True
+                raise ScriptError(f"{name}: {where}: {kind} takes nothing after it")
+            script[kind] = True
         elif kind == "task":
             if not words:
                 raise ScriptError(f"{name}: {where}: give the task's name")
@@ -353,8 +349,16 @@ def apply_hints(script, lines):
             if parsed["unknown"]:
                 raise ScriptError(f"{name}: {where}: not options of the script: {' '.join(parsed['unknown'])}")
             script["tasks"].append({"name": words[0], "args": tokens})
-    if any(a.get("view") for a in script["args"]) and script["pxproject"] is not True:
-        raise ScriptError(f"{name}: a view argument is for a script with #gui pxproject")
+    if script["target"]:
+        if script["pxproject"] is not True or not args.get("VIEW", {}).get("many") or not all(
+                w in opts for w in ("--narrowband", "--bandwidth", "--object")):
+            raise ScriptError(f"{name}: #gui target is for a script with #gui pxproject, an argument "
+                              "VIEW... and the options --narrowband, --bandwidth and --object")
+        for f in [args["VIEW"]] + [opts[w] for w in ("--narrowband", "--bandwidth", "--object")]:
+            f["target"] = True
+        opts["--bandwidth"].setdefault("gui_default", "$PI_DUO_BANDWIDTH|3")   # what batch.py uses
+    if script["batch"] and not (script["target"] and "BATCH" in args):
+        raise ScriptError(f"{name}: #gui batch is for a script with #gui target and an argument BATCH")
     if script["nocwd"] and any(a.get("cwd") for a in script["args"]):
         raise ScriptError(f"{name}: #gui nocwd: an argument is cwd, so where it runs matters")
 
