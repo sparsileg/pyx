@@ -339,6 +339,17 @@ batch_file c 'star-removal old {}' 'denoise old_starless {}'
 check "batch: an image it would make is there already" 2 "the project already has an image old_starless" -- run_batch c
 batch_file c 'star-removal old {}'
 check "batch: that is no matter when no step uses it" 0 "1\. old: Star removal" -- run_batch c
+batch_file c 'star-removal old {"replace":true}' 'denoise old {}'
+check "batch: stars taken out of the image itself" 0 "1\. old: Star removal: StarXTerminator, replacing the image with its starless version, and a new image of the stars\." -- run_batch c
+batch_file c 'star-removal ircut {"replace":true}' 'denoise ircut_starless {}'
+check "batch: then there is no starless image" 2 "no image ircut_starless \(step 2, Noise reduction\)" -- run_batch c
+batch_file c 'star-removal ircut {"replace":true}' 'denoise ircut_stars {}'
+check "batch: but there is a stars image" 0 "2\. ircut_stars: Noise reduction" -- run_batch c
+stars=$here/../bin/pi-stars.sh
+check "stars: new images by default" 0 "StarXTerminator, as two new images, starless and stars; then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n duo
+check "stars: --replace without a stars image warns" 0 "warning: duo: its stars won't be saved" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n --replace --no-stars-image duo
 batch_file c 'gradient-color ircut:broad {"haRemoval":true}'
 check "batch: no Ha removal on broadband" 1 "step 1, .*Ha removal is only for dual-band images" -- run_batch c
 batch_file c 'gradient-color duo {}'

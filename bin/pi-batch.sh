@@ -12,7 +12,8 @@
 # Each step is one process on one image, with its own settings, and the steps run as they are listed, in
 # that order. Only a setting that a step leaves automatic is worked out from the image. Before anything
 # is run, every image the batch names must be in the project, or be one that an earlier step makes
-# (star removal makes IMAGE_starless and IMAGE_stars).
+# (star removal makes IMAGE_starless and IMAGE_stars; with "replace", which takes the stars out of IMAGE
+# itself, only IMAGE_stars).
 #
 # If a step fails, it is undone, and the later steps on its image, or on one it would have made, are left
 # out; the steps on other images go on. What worked is saved, and is in each image's

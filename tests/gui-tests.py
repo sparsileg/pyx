@@ -187,6 +187,10 @@ def batches(work, call):
           and [(s["image"], s["view"], s["object"]) for s in d["steps"]]
           == [("a:dual:12,30", "a", "nebula"), ("a_starless:dual", "a_starless", "galaxy")]
           and d["steps"][0]["makes"] == ["a_starless", "a_stars"], d)
+    code, r = call("/api/batch", {"name": "", "steps": [dict(steps[0], args=["--replace", "--no-stars-image"])]})
+    check("star removal that replaces the image", code == 200 and r["steps"][0]["makes"] == []
+          and r["steps"][0]["args"] == ["--replace", "--no-stars-image"]
+          and any("won't be saved" in w for w in r["warnings"]), r)
     for what, step in [("a step without an image", {"process": "denoise", "args": []}),
                        ("Ha removal on a broadband image", {"process": "gradient-color", "image": "b_duo:broad", "args": ["--ha-removal"]})]:
         check(f"{what} is refused", call("/api/batch", {"name": "", "steps": [step]})[0] == 400)

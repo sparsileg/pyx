@@ -235,9 +235,12 @@ a setting yourself.
 
 ```
 pi-stars.sh ircut duo        # adds ircut_starless, ircut_stars, duo_starless and duo_stars
+pi-stars.sh --replace duo    # takes the stars out of duo itself, and adds duo_stars
 ```
 
-The image itself stays as it is. On a linear image the two new ones add up to it again; on a stretched one
+The image itself stays as it is, unless you give `--replace` (**Replace the image with its starless version** on
+pyx's page): then it becomes the starless image, under its own name, and its history goes on in that one image. In
+a batch, the later steps then work on the image itself, as there is no `_starless` one. On a linear image the two new ones add up to it again; on a stretched one
 the stars are unscreened instead. The script looks at the 60 brightest stars and says which left a glow in
 the starless image, for you to touch up.
 

@@ -256,20 +256,26 @@ def makes(process, view, settings):
     """The names of the images a step adds to the project (when it has none of that name yet)."""
     if process != "star-removal":
         return []
-    return [view + "_starless"] + ([view + "_stars"] if complete(process, settings)["starsImage"] else [])
+    s = complete(process, settings)
+    return ([] if s["replace"] else [view + "_starless"]) + ([view + "_stars"] if s["starsImage"] else [])
 
 
-def order_warnings(steps):
-    """What is odd in the order of the steps, each (view, process), on each image."""
+def step_warnings(steps):
+    """What is odd in the steps, each (view, process, settings): their order on each image, and stars
+    that would be kept nowhere but in an image's history."""
     out = []
     title = {p: d["title"] for p, d in PROCESSES.items()}
-    for n, (view, p) in enumerate(steps):
-        before = [q for v, q in steps[:n] if v == view]
+    for n, (view, p, settings) in enumerate(steps):
+        before = [q for v, q, _ in steps[:n] if v == view]
         if p in before:
             out.append(f"{view}: {title[p]} is in it twice")
         late = [q for q in before if PROCESSES[q]["rank"] > PROCESSES[p]["rank"]]
         if late:
             out.append(f"{view}: {title[p]} works best before {title[late[0]]}")
+        if p == "star-removal":
+            s = complete(p, settings)
+            if s["replace"] and not s["starsImage"]:
+                out.append(f"{view}: its stars won't be saved in an image of their own; only its history will have them")
     return list(dict.fromkeys(out))
 
 
@@ -331,7 +337,9 @@ def copies(step):
         return 0
     if step["process"] == "gradient-color":
         return max(1, sum(bool(s[k]) for k in ("correctBlur", "haRemoval", "mgc", "spcc")))
-    return 3 if step["process"] == "star-removal" else 1
+    if step["process"] == "star-removal":
+        return 1 if s["replace"] and not s["starsImage"] else 3
+    return 1
 
 
 def engine_name(key):
@@ -369,7 +377,9 @@ def describe(step, target):
         if s["intensity"] is None or s["color"] is None:
             text += f"; {s['strength']}"
     else:
-        text = f"{engine_name(s['engine'])}, as " + ("two new images, starless and stars" if s["starsImage"] else "a new starless image")
+        text = engine_name(s["engine"]) + (
+            ", replacing the image with its starless version" + (", and a new image of the stars" if s["starsImage"] else "") if s["replace"]
+            else ", as " + ("two new images, starless and stars" if s["starsImage"] else "a new starless image"))
     return text + ("; report only" if s.get("reportOnly") else "")
 
 
@@ -517,7 +527,7 @@ def main(args):
         with open(args[2], "w") as f:
             json.dump(job, f)
         print("true" if job["dry"] else "false", job["timeout"], job["copies"])
-        for w in order_warnings([(s["target"]["view"], s["process"]) for s in job["steps"]]):
+        for w in step_warnings([(s["target"]["view"], s["process"], s["settings"]) for s in job["steps"]]):
             print(f"warning: {w}", file=sys.stderr)
     elif what == "missing":
         print(missing_image(load(args[1]), sys.stdin.read().split()))

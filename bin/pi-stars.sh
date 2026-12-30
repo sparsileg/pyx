@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # pi-stars.sh — take the stars out of images in the PixInsight project with StarXTerminator. Each image VIEW
 # stays as it is; the project gets VIEW_starless, without its stars, and VIEW_stars, with the stars alone.
+# With --replace, VIEW itself becomes the starless image, and keeps its name and history.
 #
 # Usage: pi-stars.sh [options] VIEW...
 #   VIEW...                the images' identifiers in the project, as in PixInsight's view list
@@ -11,7 +12,9 @@
 #       --object TYPE      what the images are of: nebula, galaxy or cluster (default nebula);
 #                          it changes nothing here
 #       --engine NAME      what takes out the stars; for now only sxt, StarXTerminator
-#       --no-stars-image   make only VIEW_starless
+#       --replace          take the stars out of VIEW itself instead of making VIEW_starless. Its history
+#                          goes on in the one image, and the image with its stars can be had back there
+#       --no-stars-image   don't make VIEW_stars
 #       --timeout S        give PixInsight up to S seconds (default 1800 an image)
 #   -n, --dry-run          check the project and the images, and say what would be done
 #   -h, --help
@@ -20,6 +23,7 @@
 # image again, so the two can be stretched apart and put back together. On an image that looks stretched the
 # stars are unscreened instead, and ~(~VIEW_starless*~VIEW_stars) in PixelMath puts them back. The
 # new images have the image's header data and astrometric solution, but not its history, which stays with VIEW.
+# With --replace, read VIEW for VIEW_starless in this.
 # If the project has images of those names already, the new ones get a number.
 #
 # A very bright star can leave a glow in the starless image. pyx looks at the 60 brightest, and says which
@@ -39,6 +43,7 @@
 #gui nocwd
 #gui target
 #gui option --engine default=sxt "choices=sxt:StarXTerminator" "label=Tool"
+#gui option --replace "label=Replace the image with its starless version"
 #gui option --no-stars-image invert "label=Make an image of the stars alone too"
 #gui option --timeout "label=Timeout (s)"
 

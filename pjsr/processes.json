@@ -50,6 +50,7 @@
     "timeout": 1800,
     "settings": [
       { "key": "engine", "option": "--engine", "type": "choice", "choices": ["sxt"], "default": "sxt" },
+      { "key": "replace", "option": "--replace", "type": "off" },
       { "key": "starsImage", "option": "--no-stars-image", "type": "on" }
     ]
   }

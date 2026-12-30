@@ -482,7 +482,8 @@ def show_batch(doc):
             for _, p in old[:-KEEP_BATCHES]:
                 os.remove(p)
     return {"name": doc["name"], "steps": steps, "path": path if steps else "",
-            "warnings": batchlib.order_warnings([(s["view"], s["process"]) for s in steps if s["on"]])}
+            "warnings": batchlib.step_warnings([(batchlib.split_image(s["image"])[0], s["process"], s["settings"])
+                                                for s in doc["steps"] if s["on"]])}
 
 
 def saved_batches():

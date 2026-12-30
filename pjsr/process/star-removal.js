@@ -1,6 +1,7 @@
-// process/star-removal.js — the process that takes the stars out of a copy of an image: the image stays
-// as it is, and the project gets IMAGE_starless and, if asked for, IMAGE_stars, which has the stars alone. See
-// core.js for how a process is run.
+// process/star-removal.js — the process that takes the stars out of an image. Either the image stays as it
+// is and the project gets a copy without its stars, IMAGE_starless, or (settings.replace) they are taken out
+// of the image itself, which keeps its name and history. If asked for, the project also gets IMAGE_stars,
+// which has the stars alone. See core.js for how a process is run.
 //
 // On a linear image the stars image is the image less the starless one, so adding the two gives the
 // image back (but for places the tool made brighter, where the stars image is 0). On a stretched one the stars are unscreened, and screening gives it back.
@@ -47,15 +48,19 @@ PROCESSES["star-removal"] = {
       if (before.stars) throw new Error(before.stars + " has been run on this image already");
       var stretched = looksStretched(v.image), notes = [];
       say(0, "copying the image");
-      var starless = copyWindow(w, freeId(v.id + "_starless")), made = [starless.mainView.id];
+      // What needs the image with its stars is taken first: with replace, they go from the image itself.
+      var original = channels(v.image);
+      var stars = settings.starsImage ? copyWindow(w, freeId(v.id + "_stars")) : null;
+      var starless = settings.replace ? w : copyWindow(w, freeId(v.id + "_starless"));
+      var name = starless.mainView.id, made = settings.replace ? [] : [name];
       say(0.1, "taking the stars out");
       if (!engine.make().executeOn(starless.mainView)) throw new Error(engine.name + " failed");
-      notes.push(starless.mainView.id + ": the image without its stars");
-      if (settings.starsImage) {
+      notes.push(name + (settings.replace ? ": now without its stars; its history has the image with them" : ": the image without its stars"));
+      if (stars) {
          say(0.6, "making the stars image");
-         var stars = copyWindow(w, freeId(v.id + "_stars")), P = new PixelMath;
-         made.push(stars.mainView.id);
-         P.expression = stretched ? "($T - " + made[0] + ")/(1 - " + made[0] + ")" : "$T - " + made[0];
+         var P = new PixelMath, starsName = stars.mainView.id;
+         made.push(starsName);
+         P.expression = stretched ? "($T - " + name + ")/(1 - " + name + ")" : "$T - " + name;
          P.useSingleExpression = true;
          P.createNewImage = false;
          P.rescale = false;
@@ -63,19 +68,19 @@ PROCESSES["star-removal"] = {
          if (!P.executeOn(stars.mainView)) throw new Error("PixelMath failed");
          before.stars = engine.name;   // so that this isn't run on the stars image
          stars.mainView.setPropertyValue(DONE_PROPERTY, JSON.stringify(before), PropertyType.UTF8String, PropertyAttribute.Storable | PropertyAttribute.Permanent);
-         notes.push(made[1] + ": the stars alone; to put them back: " +
-                    (stretched ? "~(~" + made[0] + "*~" + made[1] + ")" : made[0] + " + " + made[1]) + " in PixelMath");
+         notes.push(starsName + ": the stars alone; to put them back: " +
+                    (stretched ? "~(~" + name + "*~" + starsName + ")" : name + " + " + starsName) + " in PixelMath");
       }
       say(0.75, "looking for glows left by bright stars");
-      var found = glows(channels(v.image), channels(starless.mainView.image));
+      var found = glows(original, channels(starless.mainView.image));
       var left = found.filter(function (g) { return g.height > GLOW_SKY; }).sort(function (a, b) { return b.height - a.height; });
       if (left.length)
          notes.push(left.length + " bright star" + (left.length > 1 ? "s" : "") + " left a glow; the strongest at " +
                     left.slice(0, 3).map(function (g) { return "x " + g.x + ", y " + g.y; }).join("; "));
-      starless.show();
+      if (!settings.replace) starless.show();
       if (stars) stars.show();
       return { changed: true, created: made, results: [{
          name: "Star removal (" + engine.name + ")", seconds: (Date.now() - t0) / 1000, notes: notes, warnings: [],
-         summary: "added " + made.join(" and ") }] };
+         summary: (settings.replace ? ["stars taken out of the image"] : []).concat(made.length ? "added " + made.join(" and ") : []).join(", ") }] };
    }
 };
