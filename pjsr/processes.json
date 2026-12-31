@@ -1,4 +1,20 @@
 {
+  "stack": {
+    "title": "Run WBPP",
+    "script": "pi-wbpp.sh",
+    "rank": 0,
+    "timeout": 1800,
+    "settings": [
+      { "key": "icons", "option": "--icons", "type": "text" },
+      { "key": "template", "option": "--template", "type": "text", "default": "CC" },
+      { "key": "rawFlats", "option": "--all", "type": "off" },
+      { "key": "reject", "option": "--no-reject", "type": "on" },
+      { "key": "gradient", "option": "--gradient", "type": "off" },
+      { "key": "drizzle", "option": "--drizzle", "type": "choice", "choices": ["none", "1", "2"], "default": "2" },
+      { "key": "verbose", "option": "--verbose", "type": "off" },
+      { "key": "learn", "option": "--no-learn", "type": "on" }
+    ]
+  },
   "gradient-color": {
     "title": "Gradient and color correction",
     "script": "pi-mgc.sh",

@@ -209,7 +209,11 @@ Below it is the **batch**: the steps in order, added with **Add to batch** besid
 image, with what the strip said of that image and the form's settings at the time (two images ticked: two
 steps). The strip then has no more say in it, and pyx decides nothing about what runs where. Editing a step puts
 its image in the strip, which goes back to what it was afterwards. Images that a step will make are in
-the strip too ("made by step 4"), for the steps after it. The page sends the steps to the server, which
+the strip too ("made by step 4"), for the steps after it. A stacking run (`pi-wbpp.sh`) can be the first step. It has a
+folder in place of an image. When it is added the server reads the filters in its frames' headers, and keeps the names of
+the images WBPP will make in the step; `pi-wbpp.sh` compares them with WBPP's own groups before the long run. Its
+form shows only the batch's row of the strip. A batch with such a step also keeps to one job at a time on that
+imaging project. The page sends the steps to the server, which
 checks them (`lib/batch.py`, as the scripts do) and writes each version to
 `~/.cache/pyx/batches/batch-HASH.json`. The command names that file, so Again on an old job
 runs what ran then, whatever has been changed since. Batches saved by name are in `~/.config/pyx/batches`.

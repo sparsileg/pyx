@@ -97,6 +97,7 @@ class Job:
     def __init__(self, jid, script, argv, cwd, project, env=None):
         self.id, self.script, self.argv, self.cwd, self.project = jid, script, argv, cwd, project
         self.pxproject = (env or {}).get("PI_PROJECT")
+        self.also = ""      # the imaging project that a batch's stacking step works on
         self.cmd = shlex.join([script["name"]] + argv[1:])
         self.started, self.ended = time.time(), None
         self.status, self.exit = "running", None
@@ -238,19 +239,41 @@ def project_of(script, argv, cwd):
     for v in [values.get(a["name"]) for a in script["args"]] + [cwd]:
         if not v:
             continue
-        d = os.path.normpath(os.path.join(cwd, v))
-        if not os.path.isdir(d):
+        name = imaging_project(os.path.normpath(os.path.join(cwd, v)))
+        if name:
+            return name
+    return None
+
+
+def imaging_project(d):
+    """The name of the project a folder is, or is in; None when it's neither that nor a session."""
+    if not os.path.isdir(d):
+        return None
+    p = d
+    while p != os.path.dirname(p):
+        if SESSION.search(os.path.basename(p)):
+            return os.path.basename(os.path.dirname(p))
+        p = os.path.dirname(p)
+    try:
+        if any(SESSION.search(e.name) and e.is_dir() for e in os.scandir(d)):
+            return os.path.basename(d)
+    except OSError:
+        pass
+    return None
+
+
+def stacks_project(argv):
+    """The imaging project that a pi-batch.sh command's stacking step works on, or None."""
+    for a in argv[1:]:
+        if a.startswith("-"):
             continue
-        p = d
-        while p != os.path.dirname(p):
-            if SESSION.search(os.path.basename(p)):
-                return os.path.basename(os.path.dirname(p))
-            p = os.path.dirname(p)
         try:
-            if any(SESSION.search(e.name) and e.is_dir() for e in os.scandir(d)):
-                return os.path.basename(d)
-        except OSError:
-            pass
+            doc = batchlib.read_batch(a if "/" in a else saved_batch(a))
+        except (ValueError, batchlib.Problem):
+            continue    # the job says what is wrong with it
+        for s in doc["steps"]:
+            if s["process"] == batchlib.STACK and s["on"]:
+                return imaging_project(os.path.realpath(s["folder"]))
     return None
 
 
@@ -285,6 +308,7 @@ class Jobs:
         script = by_name[name]
         argv = [os.path.join(BIN, name)] + [expand(w) for w in words[1:]]
         project, env = project_of(script, argv, cwd), {}
+        also = stacks_project(argv) if script["batch"] else None
         if works_on_pxproject(script, argv):
             # The project is given to the job as it is now: choosing another while it runs
             # doesn't change it. One job at a time per PixInsight project.
@@ -298,13 +322,15 @@ class Jobs:
             for j in self.jobs.values():
                 if j.status != "running":
                     continue
-                if project and j.project == project:
-                    raise BusyError(f"project {project} already has a job running: "
+                shared = {project, also} & {j.project, j.also} - {None, ""}
+                if shared:
+                    raise BusyError(f"project {shared.pop()} already has a job running: "
                                     f"#{j.id} {j.cmd}")
                 if env and j.pxproject == env["PI_PROJECT"]:
                     raise BusyError(f"PixInsight project {os.path.basename(j.pxproject)} already has "
                                     f"a job running: #{j.id} {j.cmd}")
             job = Job(self.next_id, script, argv, os.path.realpath(cwd), project, env)
+            job.also = also
             self.jobs[job.id] = job
             self.next_id += 1
         return job
@@ -442,12 +468,38 @@ def batch_doc(name, steps):
                 raise ValueError(str(e))
             if rest:
                 raise ValueError(f"not a setting: {' '.join(rest)}")
+        if s["process"] == batchlib.STACK:
+            out.append(stack_step(s, settings))
+            continue
         out.append({"process": s["process"], "image": s.get("image"), "object": s.get("object", "nebula"),
                     "settings": settings, "on": s.get("on", True)})
     try:
         return batchlib.check_batch({"pyx_batch": 2, "name": name, "steps": out})
     except batchlib.Problem as e:
         raise ValueError(str(e))
+
+
+def stack_step(s, settings):
+    """A stacking step from the page. One just set up has no images yet: they are read from its frames."""
+    folder = os.path.expanduser(str(s.get("folder") or "").strip())
+    images = s.get("images")
+    if not images:
+        try:
+            images = batchlib.stack_images(folder)
+        except batchlib.Problem as e:
+            raise ValueError(str(e))
+        folder = os.path.realpath(folder)
+    if settings.get("icons"):
+        settings["icons"] = os.path.join(folder, os.path.expanduser(settings["icons"]))
+    return {"process": s["process"], "folder": folder, "images": images, "settings": settings, "on": s.get("on", True)}
+
+
+def show_stack(s):
+    p, images = batchlib.PROCESSES[s["process"]], s["images"]
+    guesses = {i: dict(zip(("type", "why"), guess_type(i, i))) for i in images}
+    return {"process": s["process"], "title": p["title"], "script": p["script"], "on": s["on"], "folder": s["folder"],
+            "images": images, "view": batchlib.words(images), "guesses": guesses, "makes": images,
+            "args": batchlib.step_args(s), "text": batchlib.describe_stack(s["settings"])}
 
 
 def write_batch(path, doc):
@@ -463,6 +515,9 @@ def show_batch(doc):
     """A batch as the page shows it, with the path of the file that a job of it would run."""
     steps = []
     for s in doc["steps"]:
+        if s["process"] == batchlib.STACK:
+            steps.append(show_stack(s))
+            continue
         p = batchlib.PROCESSES[s["process"]]
         target = batchlib.target_of(s["image"], s["object"])
         full = dict(s, settings=batchlib.complete(s["process"], s["settings"]))
@@ -483,7 +538,7 @@ def show_batch(doc):
                 os.remove(p)
     return {"name": doc["name"], "steps": steps, "path": path if steps else "",
             "warnings": batchlib.step_warnings([(batchlib.split_image(s["image"])[0], s["process"], s["settings"])
-                                                for s in doc["steps"] if s["on"]])}
+                                                for s in doc["steps"] if s["on"] and s["process"] != batchlib.STACK])}
 
 
 def saved_batches():

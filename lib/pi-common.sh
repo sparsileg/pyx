@@ -75,7 +75,12 @@ pis_load_config() {
   fi
 }
 
-pis_die() { echo "error: $*" >&2; exit 1; }
+# For a batch's stacking run, the reason goes to the batch too (pis_process).
+pis_die() {
+  [[ -z ${PIS_BATCH_JOB:-} ]] || echo "$*" >"$PIS_BATCH_JOB.error"
+  echo "error: $*" >&2
+  exit 1
+}
 
 # pis_need_value "$@" — inside an option loop: the option in $1 must be followed by a value.
 pis_need_value() { (($# >= 2)) || pis_die "option $1 needs a value"; }
@@ -104,7 +109,7 @@ pis_project() {
 
 # pis_project_views — the identifiers of the images (main views) in PI_PROJECT, one a line.
 pis_project_views() {
-  grep -o '<MainView id="[^"]*"' "$PI_PROJECT/project.xosm" | sed 's/^<MainView id="//; s/"$//'
+  { grep -o '<MainView id="[^"]*"' "$PI_PROJECT/project.xosm" || true; } | sed 's/^<MainView id="//; s/"$//'
 }
 
 # pis_project_check — before a project script starts: its path can be used, and no earlier run left
@@ -213,8 +218,10 @@ pis_project_cleanup() { [[ -z $project_new || ! -d $project_new ]] || rm -rf -- 
 # pis_process PROCESS "$@" — the whole of a script that runs one of pyx's processes (its name in
 # pjsr/processes.json), or, with "batch", a batch of them, on images of the project: options, checks,
 # dry run, job and report. The script itself has only its help and the page's hints.
+# A batch's stacking step is run first, by pi-wbpp.sh: PIS_BATCH_JOB tells that which images to expect,
+# and it leaves its masters and its outcome beside that file for the project's part.
 pis_process() {
-  local process=$1 a dry timeout copies line largest tmp code=0 level outcome missing
+  local process=$1 a dry timeout copies line largest tmp code=0 level outcome missing stack=() todo
   shift
   usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
   for a in "$@"; do [[ $a != -h && $a != --help ]] || { usage; exit 0; }; done
@@ -240,19 +247,49 @@ pis_process() {
     pis_result bad "${missing^}"
     exit 2
   fi
-  if ((copies > 0)); then
-    # An image is at most about as large as the project's largest file.
-    largest=$(find "$PI_PROJECT" -type f -printf '%s\n' | sort -n | tail -1)
-    pis_project_room $((largest * copies)) || pis_die "$room_error"
-  fi
+  # An image is at most about as large as the project's largest file, or the largest master being added.
+  room() {
+    ((copies > 0)) || return 0
+    largest=$({ find "$PI_PROJECT" -type f -printf '%s\n'; [[ ! -f $tmp/bytes ]] || cat "$tmp/bytes"; } | sort -n | tail -1)
+    pis_project_room $((largest * copies))
+  }
+  room || pis_die "$room_error"
+  mapfile -d '' -t stack < <(batch stack "$tmp/job.json")
   if [[ $dry == true ]]; then
+    level=ok
+    if ((${#stack[@]})); then
+      pis_stack_step "$tmp/job.json" "${stack[@]}" --dry-run || code=$?
+      ((code == 0 || code == 2)) || pis_stack_refused "$tmp/job.json" "$code"
+      ((code == 0)) || level=warn   # it has said what is wrong
+    fi
     batch plan "$tmp/job.json" dry
-    pis_result ok "Dry run: $(batch plan "$tmp/job.json" dry | paste -sd ' ')"
+    pis_result "$level" "Dry run: $(batch plan "$tmp/job.json" dry | paste -sd ' ')"
+    [[ $level == ok ]] || exit 4
     exit 0
   fi
 
-  ((copies == 0)) || pis_project_open_note
   batch plan "$tmp/job.json" run
+  if ((${#stack[@]})); then
+    pis_stack_step "$tmp/job.json" "${stack[@]}" || code=$?
+    ((code != 1 && code != 130)) || pis_stack_refused "$tmp/job.json" "$code"
+    read -r copies todo < <(batch stacked "$tmp/job.json" "$tmp/stacked.json" "$tmp/stacked.outcome")
+    if ((todo == 0)); then
+      echo "error: nothing to add to the project, which is as it was" >&2
+      pis_result bad "WBPP gave no master to work on; the project is as it was"
+      exit 3
+    fi
+    # That took a while, and the project may have changed.
+    missing=$( (pis_project; pis_project_check) 2>&1) || true
+    missing=${missing#error: }
+    [[ -n $missing ]] || missing=$(pis_project_views | batch missing "$tmp/job.json")
+    [[ -n $missing ]] || room || missing=$room_error
+    if [[ -n $missing ]]; then
+      echo "error: the project is as it was: $missing. What WBPP made is in its results folder." >&2
+      pis_result bad "Stacked, but the project is as it was: $missing"
+      exit 3
+    fi
+  fi
+  ((copies == 0)) || pis_project_open_note
   if ! pis_project_job "$tmp" "$timeout" "$tmp/job.json"; then
     echo "error: not done, the project is as it was: $project_error" >&2
     pis_result bad "Not done, the project is as it was: $project_error"
@@ -261,8 +298,25 @@ pis_process() {
   read -r level outcome < <(batch outcome "$tmp/project.json" "$tmp/job.json")
   echo "Done. $outcome."
   pis_result "$level" "$outcome"
-  ((project_failed == 0)) || exit 4
+  [[ $level == ok ]] || exit 4
   exit 0
+}
+
+# pis_stack_step JOB_JSON FOLDER [OPTION...] — a batch's stacking step: pi-wbpp.sh, in its folder.
+pis_stack_step() (
+  job=$1 folder=$2
+  shift 2
+  cd "$folder" 2>/dev/null || PIS_BATCH_JOB=$job pis_die "no such folder: $folder"
+  PIS_BATCH_JOB=$job PI_PROJECT=$PI_PROJECT "$PIS_ROOT/bin/pi-wbpp.sh" --to-project "$@"
+)
+# pis_stack_refused JOB_JSON CODE — end the batch there: the stacking didn't start, or was stopped.
+pis_stack_refused() {
+  local why="see above"
+  (($2 != 130)) || exit 130
+  [[ ! -s $1.error ]] || why=$(<"$1.error")
+  echo "Nothing was run, and the project is as it was." >&2
+  pis_result bad "Nothing was run: $why"
+  exit "$2"
 }
 
 pis_require() {

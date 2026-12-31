@@ -7,7 +7,13 @@ same settings: those in pjsr/processes.json.
 A batch is a JSON file: {"pyx_batch": 2, "name": "...", "steps": [{"process": "sharpen", "image":
 "duo:dual:15,35", "object": "nebula", "settings": {"stars": 0.5}, "on": true}, ...]}. Each step is one process on
 one image, with the settings that differ from the defaults, and the steps run in the order they are in.
-An image to work on is written VIEW, VIEW:broad, VIEW:dual or VIEW:dual:HA,OIII (bandwidths in nm)."""
+An image to work on is written VIEW, VIEW:broad, VIEW:dual or VIEW:dual:HA,OIII (bandwidths in nm).
+
+The first step can be a stacking run instead: {"process": "stack", "folder": "/a/session/or/project", "images":
+["duo", "ircut"], "settings": {...}}. Its images are those that WBPP will make of the folder's frames, named after
+their filters. pi-wbpp.sh runs it, before the project is opened for the other steps (pis_process in
+pi-common.sh), and refuses to when the folder would give other images than these."""
+import importlib.util
 import json
 import os
 import re
@@ -20,6 +26,8 @@ with open(LIST, encoding="utf-8") as _f:
 OBJECTS = ("nebula", "galaxy", "cluster")
 NUMBER = re.compile(r"^-?(\d+(\.\d+)?|\.\d+)$")
 VIEW = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+SESSION = re.compile(r"-sess-[0-9]{8}$")
+STACK = "stack"
 USAGE = 64   # exit code of the "job" command: show the script's usage before the error
 
 
@@ -59,6 +67,10 @@ def value_of(s, text):
             if not isinstance(c, str) and NUMBER.match(str(text)) and float(text) == c:
                 return c
         raise Problem(f"{name}: " + ("one of " if len(s["choices"]) > 1 else "only ") + words(s["choices"]) + f", not {text}")
+    if s["type"] == "text":
+        if not isinstance(text, str) or not text.strip() or "\n" in text:
+            raise Problem(f"{name}: it has no value")
+        return text
     if NUMBER.match(str(text)) and not isinstance(text, bool):
         v = float(text)
         if s["min"] <= v <= s["max"] and not (s.get("whole") and v != int(v)):
@@ -157,6 +169,82 @@ def targets_of(args, narrowband, bandwidth, obj):
     return out
 
 
+# --- stacking -----------------------------------------------------------------
+
+def image_name(filt):
+    """The name in the project of the master of a filter's frames: as imageName in pjsr/wbpp-load.js."""
+    name = re.sub(r"[^A-Za-z0-9_]+", "_", filt.strip()).strip("_")
+    if name in ("", "NoFilter"):
+        return "master"
+    return "_" + name if name[0].isdigit() else name
+
+
+def stack_images(folder):
+    """The images WBPP should make of the frames in a session or project folder, by the frames' headers.
+    pi-wbpp.sh compares them with WBPP's own groups before it runs."""
+    spec = importlib.util.spec_from_file_location("select_lights", os.path.join(ROOT, "lib", "select-lights.py"))
+    lights = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lights)
+    if not os.path.isdir(folder):
+        raise Problem(f"no such folder: {folder}")
+    # The folders that pi-wbpp.sh loads: see pis_find_scope.
+    top = up = os.path.realpath(folder)
+    while up != "/" and not SESSION.search(up):
+        up = os.path.dirname(up)
+    tops = [up] if up != "/" else sorted(e.path for e in os.scandir(top) if e.is_dir() and SESSION.search(e.name)) or [top]
+    found = {}
+    try:
+        for t in tops:
+            for path, h in lights.images(t, lights.EXTS["fit"] + lights.EXTS["xisf"]):
+                if lights.is_light(path, h):
+                    found.setdefault(image_name(h.get("FILTER", "")), set()).add(
+                        lights.number(h.get("EXPTIME") or h.get("EXPOSURE")) or 0)
+    except (OSError, ValueError, lights.ET.ParseError) as e:
+        raise Problem(f"could not read the frames in {folder}: {e}")
+    if not found:
+        raise Problem(f"no light frames in {folder}")
+    for name, exposures in found.items():
+        if max(exposures) - min(exposures) > 2:    # WBPP's own tolerance
+            raise Problem(f"{name}: frames of {words(f'{e:g} s' for e in sorted(exposures))} are stacked separately, "
+                          "and a batch can't tell two images of one filter apart; choose one session")
+    return sorted(found)
+
+
+def stack_mismatch(expected, got):
+    """What is wrong when WBPP is about to make the images got; "" when they are those a step expects."""
+    twice = sorted({g for g in got if got.count(g) > 1})
+    if twice:
+        return f"WBPP would make more than one image {words(twice)}, and the batch's later steps can't tell them apart"
+    if set(got) != set(expected):
+        return (f"WBPP would make {words(sorted(got)) if got else 'no image'} of these frames, but the batch's step says "
+                f"{words(expected)}; open the step with Edit and press Update")
+    return ""
+
+
+def describe_stack(settings):
+    """A stacking run's settings, in words."""
+    s = complete(STACK, settings)
+    parts = ["no drizzle" if s["drizzle"] == "none" else f"drizzle {s['drizzle']}x"]
+    parts += [text for on, text in [(s["gradient"], "gradient correction"), (not s["reject"], "rejected frames too"),
+                                    (s["rawFlats"], "raw flats too"), (s["template"] != "CC", f"icon {s['template']}"),
+                                    (s["icons"], f"icons from {s['icons']}"), (not s["learn"], "timings not learned")] if on]
+    return ", ".join(parts)
+
+
+def stacked(job, add, level, text):
+    """The job after its stacking run: the masters to add, without the steps on images that weren't made."""
+    stack, have = job["stack"], {a["id"] for a in add}
+    gone, steps, left = set(stack["images"]) - have, [], []
+    stack.update(level=level, text=text, images=sorted(have), missing=sorted(gone))
+    for s in job["steps"]:
+        if s["target"]["view"] in gone:
+            left.append(f"{s['title']} on {s['target']['view']}")
+            gone.update(s["makes"])
+        else:
+            steps.append(s)
+    job.update(add=add, steps=steps, left=left, copies=len(add) + sum(copies(s) for s in steps))
+
+
 # --- options and batch files --------------------------------------------------
 
 def parse(process, args):
@@ -164,20 +252,20 @@ def parse(process, args):
     pi-batch.sh, whose steps say themselves what their images are."""
     by_option = {s["option"]: s for s in PROCESSES[process]["settings"]} if process else {}
     given, common, rest = {}, {"narrowband": False, "bandwidth": None, "object": "nebula", "timeout": None, "dry": False}, []
-    args = list(args)
+    args, images = list(args), process not in (None, STACK)
     while args:
         a = args.pop(0)
         s = by_option.get(a)
         if s and s["type"] in ("on", "off"):
             given[s["key"]] = s["type"] == "off"
-        elif s or a == "--timeout" or (process and a in ("--bandwidth", "--object")):
+        elif s or a == "--timeout" or (images and a in ("--bandwidth", "--object")):
             if not args:
                 raise Problem(f"option {a} needs a value")
             if s:
                 given[s["key"]] = args.pop(0)
             else:
                 common[a[2:]] = args.pop(0)
-        elif process and a == "--narrowband":
+        elif images and a == "--narrowband":
             common["narrowband"] = True
         elif a in ("-n", "--dry-run"):
             common["dry"] = True
@@ -194,8 +282,22 @@ def parse(process, args):
     return settle(process, given) if process else {}, common, rest
 
 
+def check_stack(s):
+    """A batch file's stacking step, checked."""
+    folder, images = s.get("folder"), s.get("images")
+    if not isinstance(folder, str) or not folder.startswith("/") or "\n" in folder:
+        raise Problem("folder: the full path of a session or project")
+    if not isinstance(images, list) or not images or not all(isinstance(i, str) and VIEW.match(i) for i in images) \
+            or len(set(images)) < len(images):
+        raise Problem('images: the names of the images it makes, after their filters, such as ["duo", "ircut"]')
+    return {"process": STACK, "folder": folder, "images": images, "settings": settle(STACK, s.get("settings", {})),
+            "on": s.get("on", True) is not False}
+
+
 def check_step(s):
     """A step of a batch file, checked."""
+    if s["process"] == STACK:
+        return check_stack(s)
     image, obj, process = s.get("image"), s.get("object", "nebula"), s["process"]
     if not isinstance(image, str) or not image:
         raise Problem("it has no image")
@@ -212,7 +314,8 @@ def check_step(s):
 
 
 def check_batch(doc):
-    """A batch file's contents, checked: {"name", "steps": [{process, image, object, settings, on}]}."""
+    """A batch file's contents, checked: {"name", "steps": [{process, image, object, settings, on}]}; a
+    stacking step has folder and images in place of image and object."""
     if not isinstance(doc, dict) or doc.get("pyx_batch") not in (1, 2) or not isinstance(doc.get("steps"), list):
         raise Problem("not a pyx batch file")
     if doc["pyx_batch"] == 1:
@@ -223,6 +326,8 @@ def check_batch(doc):
             raise Problem(f"step {n} is not one of pyx's processes")
         try:
             steps.append(check_step(s))
+            if n > 1 and s["process"] == STACK:
+                raise Problem("there can be only one" if steps[0]["process"] == STACK else "it must be the first step")
         except Problem as e:
             raise Problem(f"step {n}, {PROCESSES[s['process']]['title']}: {e}")
     return {"pyx_batch": 2, "name": str(doc.get("name") or ""), "steps": steps}
@@ -282,6 +387,14 @@ def step_warnings(steps):
 def missing_image(job, have):
     """What is wrong with the job's images, given those the project has; "" when nothing is."""
     have, made = set(have), {}
+    if job.get("stack"):
+        s = job["stack"]
+        old = [i for i in s["images"] if i in have]
+        if old:
+            return (f"the project already has {'an image' if len(old) == 1 else 'images'} {words(old)}, so step {s['number']}, "
+                    f"{s['title']}, can't add a new one of that name; delete or rename the old one in PixInsight first")
+        have.update(s["images"])
+        made.update({i: s["number"] for i in s["images"]})
     used = [s["target"]["view"] for s in job["steps"]]
     for i, s in enumerate(job["steps"]):
         view, step = s["target"]["view"], f"step {s['number']}, {s['title']}"
@@ -303,7 +416,7 @@ def missing_image(job, have):
 def job_of(process, args):
     """The job for core.js, with what the wrapper needs beside it; process None: pi-batch.sh."""
     settings, common, rest = parse(process, args)
-    name = ""
+    name, stack = "", None
     if process:
         # Ha removal is only for dual-band images, so asking for it says that the image is one.
         common["narrowband"] = common["narrowband"] or bool(settings.get("haRemoval"))
@@ -315,16 +428,18 @@ def job_of(process, args):
         if len(rest) != 1:
             raise Problem("give one batch" + ("; its steps say which images they work on" if rest else ""), usage=True)
         batch = read_batch(batch_path(rest[0]))
-        name = batch["name"]
+        name, first = batch["name"], batch["steps"][:1]
+        if first and first[0]["process"] == STACK and first[0]["on"]:
+            stack = dict(first[0], number=1, title=PROCESSES[STACK]["title"])
         todo = [(n, s["process"], s["settings"], target_of(s["image"], s["object"]))
-                for n, s in enumerate(batch["steps"], 1) if s["on"]]
-        if not todo:
+                for n, s in enumerate(batch["steps"], 1) if s["on"] and s["process"] != STACK]
+        if not todo and not stack:
             raise Problem("the batch has no steps that are on")
     steps = [{"number": n, "process": p, "title": PROCESSES[p]["title"], "target": t, "settings": complete(p, s),
               "makes": makes(p, t["view"], s)} for n, p, s, t in todo]
-    return {"add": [], "steps": steps, "name": name, "batch": not process, "dry": common["dry"],
-            "timeout": common["timeout"] or sum(PROCESSES[s["process"]]["timeout"] for s in steps),
-            "copies": sum(copies(s) for s in steps)}
+    return {"add": [], "steps": steps, "stack": stack, "name": name, "batch": not process, "dry": common["dry"],
+            "timeout": common["timeout"] or sum(PROCESSES[s["process"]]["timeout"] for s in steps + [stack] * bool(stack)),
+            "copies": sum(copies(s) for s in steps) + len(stack["images"] if stack else [])}
 
 
 # --- what a job would do ------------------------------------------------------
@@ -388,7 +503,10 @@ def plan_lines(job, dry):
     images with the same plan together."""
     does, after = "Would run" if dry else "Running", "then save the project" if job["copies"] else ""
     if job["batch"]:
-        return [f"{does}, in this order{', ' + after if after else ''}:"] + [
+        first = job.get("stack")
+        rows = [f"  {first['number']}. {first['title']} on {first['folder']}: {describe_stack(first['settings'])}; "
+                f"adds {words(first['images'])} to the project."] if first else []
+        return [f"{does}, in this order{', ' + after if after else ''}:"] + rows + [
             f"  {s['number']}. {s['target']['view']}: {s['title']}: {describe(s, s['target'])}." for s in job["steps"]]
     rows = {}
     for s in job["steps"]:
@@ -502,8 +620,17 @@ def outcome(r, job):
             titles = dict.fromkeys(PROCESSES[s["process"]]["title"] for s in steps)
             parts.append(f"{view}: {', '.join(titles)}")
     parts += [f"{f['view']}: {f['title']} failed ({f['error']})" for f in r["failed"]]
+    stack, left, level = job.get("stack"), job.get("left"), "warn" if r["failed"] else "ok"
+    if stack:
+        parts = [stack["text"]] + ([f"added {words(a['id'] for a in r['added'])}"] if r["added"] else []) + parts
+        if stack["missing"]:
+            parts.append(f"no master for {words(stack['missing'])}")
+        if left:
+            parts.append(f"not run: {', '.join(left)}")
+        if stack["missing"] or stack["level"] != "ok":
+            level = "warn"
     parts.append("project saved" if r["changed"] else "report only, nothing changed")
-    return "warn" if r["failed"] else "ok", "; ".join(parts)
+    return level, "; ".join(parts)
 
 
 def load(path):
@@ -514,7 +641,10 @@ def load(path):
 def main(args):
     """job PROCESS|batch FILE ARGS...: write the job, print "dry timeout copies"
     missing FILE: read the project's images, one a line, and say if one the job needs isn't there; plan FILE dry|run: what it would do; report RESULT;
-    outcome RESULT FILE: "level text"."""
+    outcome RESULT FILE: "level text".
+    For a stacking step: stack FILE: its folder and pi-wbpp.sh's options, each ended by a NUL (nothing when there
+    is no such step); stack-check FILE LOADED: what is wrong with the images WBPP is about to make; stacked FILE
+    MASTERS OUTCOME: put its masters in the job and take out the steps that can't be run, "copies steps left"."""
     sys.stdout.reconfigure(line_buffering=True)   # in order with what goes to stderr
     what = args[0]
     if what == "job":
@@ -534,6 +664,24 @@ def main(args):
         print("\n".join(plan_lines(load(args[1]), args[2] == "dry")))
     elif what == "report":
         return 0 if report(load(args[1])) else 1
+    elif what == "stack":
+        stack = load(args[1])["stack"]
+        for a in [stack["folder"]] + step_args(stack) if stack else []:
+            print(a, end="\0")
+    elif what == "stack-check":
+        print(stack_mismatch(load(args[1])["stack"]["images"], [i["id"] for i in load(args[2])["images"]]))
+    elif what == "stacked":
+        job, level, text = load(args[1]), "bad", "WBPP gave no result"
+        add = load(args[2])["add"] if os.path.exists(args[2]) else []
+        if os.path.exists(args[3]):
+            with open(args[3]) as f:
+                level, text = f.read().strip().split(" ", 1)
+        stacked(job, add, level, text)
+        with open(args[1], "w") as f:
+            json.dump(job, f)
+        for x in job["left"]:
+            print(f"not run, as its image wasn't made: {x}", file=sys.stderr)
+        print(job["copies"], len(add) + len(job["steps"]))
     elif what == "outcome":
         print(*outcome(load(args[1]), load(args[2])))
     return 0

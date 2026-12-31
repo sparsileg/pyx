@@ -102,6 +102,9 @@ usage() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; }
 icons=$PI_WBPP_ICONS template=CC all=false reject=true mode=run timeout=0 args=()
 verbose=() learn=true started="" gradient=false ha_width="" oiii_width=""
 drizzle=2 to_project=false correct=false
+# Set when this is a batch's stacking step (pis_process in pi-common.sh): the batch's job file. The masters
+# then go to stacked.json beside it, for the batch to put in the project with its other steps.
+batch_job=${PIS_BATCH_JOB:-}
 while (($#)); do
   case "$1" in
     -i|--icons)    pis_need_value "$@"; icons=$2; shift 2 ;;
@@ -284,15 +287,22 @@ print_groups "$loaded" || code=$?
 # What the project will get, and the room for it, before the long run: each master at its full
 # size before the autocrop, and as much again for BlurXTerminator's undo state.
 if $to_project && [[ $(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["ok"])' "$loaded") == True ]]; then
-  bytes=$(python3 -I - "$loaded" "$drizzle" "$correct" <<'PY'
+  copies=0
+  if [[ -n $batch_job ]]; then
+    wrong=$(python3 -I "$PIS_ROOT/lib/batch.py" stack-check "$batch_job" "$loaded")
+    [[ -z $wrong ]] || pis_die "$wrong"
+    copies=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["copies"])' "$batch_job")
+  fi
+  bytes=$(python3 -I - "$loaded" "$drizzle" "$correct" "$copies" <<'PY'
 import json, sys
 r, scale, correct = json.load(open(sys.argv[1])), max(int(sys.argv[2]), 1), sys.argv[3] == "true"
+copies = int(sys.argv[4]) or len(r["images"]) * (2 if correct else 1)   # a batch counts its own
 images, est = r["images"], r["estimate"]
 for i in images:
     print(f'  to the project: {i["group"]} as {i["id"]}'
           + (", with ImageSolver, BlurXTerminator (correct only) and SPFC, "
              + ("narrowband" if i["narrowband"] else "broadband") if correct else ""), file=sys.stderr)
-print(est["width"] * est["height"] * scale ** 2 * 12 * len(images) * (2 if correct else 1))
+print(est["width"] * est["height"] * scale ** 2 * 12 * copies)
 PY
 )
   pis_project_room "$bytes" || pis_die "$room_error"
@@ -410,6 +420,16 @@ json.dump({"add": [row(m) for m in have], "steps": [step] if correct else []},
 print(sum(os.path.getsize(m["path"]) for m in have), len(have), len(masters) - len(have))
 PY
   read -r bytes have missing <"$tmp/bytes"
+  if [[ -n $batch_job ]]; then
+    to=$(dirname "$batch_job")
+    python3 -I -c '
+import json, os, sys
+for a in json.load(open(sys.argv[1]))["add"]: print(os.path.getsize(a["path"]))' "$tmp/job.json" >"$to/bytes"
+    [[ $level != ok ]] || ((code == 0)) || level=warn
+    echo "$level $outcome" >"$to/stacked.outcome"
+    mv "$tmp/job.json" "$to/stacked.json"
+    exit "$code"
+  fi
   $correct && bytes=$((bytes * 2))
   project_error="" bad=0
   if ((have == 0)); then project_error="there is no autocropped master"

@@ -16,6 +16,8 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib", "gui"))
+sys.path.insert(1, os.path.join(ROOT, "lib"))
+import batch  # noqa: E402
 import scripts as sl  # noqa: E402
 
 failed = 0
@@ -119,6 +121,9 @@ def parsing(work):
     check("batch hint", [n for n in by if by[n]["batch"]] == ["pi-batch.sh"])
     check("a tool can be chosen for each process that has one",
           all(any(o["long"] == "--engine" and o["choices"] for o in by[n]["options"]) for n in process[:-1]))
+    wbpp = {o["long"]: o for o in by["pi-wbpp.sh"]["options"]}
+    check("a stacking step has Run WBPP's settings", {s["option"] for s in batch.PROCESSES["stack"]["settings"]}
+          == {o for o in wbpp if not wbpp[o].get("omit")} - {"--gui", "--dry-run", "--timeout", "--to-project", "--help"}, list(wbpp))
 
     sc = by["pi-new-session.sh"]
     p = sl.split_command(sc, ["-T", "-20", "--exposure=300", "P", "duo", "--bogus"])
@@ -208,7 +213,57 @@ def batches(work, call):
     check("a batch's name can't leave the folder", call("/api/batch/save", dict(save, name="../x"))[0] == 400)
     check("a saved batch deleted", call("/api/batch/delete", {"name": "My usual"})[0] == 200
           and call("/api/batches")[1].get("names") == [])
+    stacking(work, call, steps)
     call("/api/project", {"path": ""})
+
+
+def stacking(work, call, steps):
+    """Run WBPP as a batch's first step."""
+    top = os.path.join(work, "S1")
+    for sess, filt, exp in [("A-duo-sess-20261201", "duo", "20"), ("A-uvir-sess-20261202", "L-Pro 2", "20"),
+                            ("B-duo-sess-20261203", "duo", "300")]:
+        d = os.path.join(top if sess[0] == "A" else os.path.join(work, "S2"), sess)
+        subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "make-synthetic-session.py"), d, filt, "1",
+                        "--exposure", exp], check=True, capture_output=True)
+    os.rename(os.path.join(work, "S2", "B-duo-sess-20261203"), os.path.join(work, "S2", "x-sess-20261203"))
+    stack = {"process": "stack", "folder": top, "args": ["--to-project", "--gradient", "--drizzle", "1"]}
+    code, d = call("/api/batch", {"name": "", "steps": [dict(stack, args=stack["args"][1:]),
+                                                         {"process": "denoise", "image": "duo:dual", "args": []}]})
+    s = (d.get("steps") or [{}])[0]
+    check("a stacking step, its images from the frames' filters", code == 200 and s["makes"] == ["L_Pro_2", "duo"]
+          and s["args"] == ["--gradient", "--drizzle", "1"] and s["guesses"]["duo"]["type"] == "dual"
+          and "gradient correction" in s["text"], d)
+    again = call("/api/batch", {"name": "", "steps": [dict(s, images=["duo"], folder="/gone")]})[1]
+    check("a stacking step keeps its images and folder", again["steps"][0]["images"] == ["duo"]
+          and again["steps"][0]["folder"] == "/gone", again)
+    for what, bad, why in [("after another step", [steps[0], s], "first step"), ("twice", [s, s], "only one"),
+                           ("in a window", [dict(s, args=["--gui"])], "--gui"),
+                           ("without frames", [dict(stack, folder=os.path.join(work, "t.pxiproject"), args=[])], "no light frames"),
+                           ("with an object", [dict(s, args=["--object", "galaxy"])], "--object")]:
+        code, r = call("/api/batch", {"name": "", "steps": bad})
+        check(f"stacking {what} is refused", code == 400 and why in r["error"], r)
+    os.rename(os.path.join(work, "S2", "x-sess-20261203"), os.path.join(top, "B-duo-sess-20261203"))
+    code, r = call("/api/batch", {"name": "", "steps": [dict(stack, args=[])]})
+    check("one filter with two exposures is refused", code == 400 and "20 s and 300 s" in r["error"], r)
+
+    check("WBPP's groups compared with the step's images", batch.stack_mismatch(["duo", "ircut"], ["ircut", "duo"]) == ""
+          and "more than one image duo" in batch.stack_mismatch(["duo"], ["duo", "duo"])
+          and "make duo of" in batch.stack_mismatch(["duo", "ircut"], ["duo"]))
+    path = os.path.join(work, "stack.json")
+    with open(path, "w") as f:
+        json.dump({"pyx_batch": 2, "steps": [
+            {"process": "stack", "folder": top, "images": ["duo", "ircut"]}, {"process": "star-removal", "image": "ircut:broad"},
+            {"process": "denoise", "image": "ircut_starless"}, {"process": "denoise", "image": "duo"},
+            {"process": "denoise", "image": "old"}]}, f)
+    job = batch.job_of(None, [path])
+    check("images to be stacked count as there", batch.missing_image(job, ["old"]) == "", batch.missing_image(job, ["old"]))
+    check("an image of that name already", "already has an image duo, so step 1" in batch.missing_image(job, ["old", "duo"]))
+    batch.stacked(job, [{"id": "duo", "path": "/x"}], "ok", "WBPP finished")
+    check("the steps on an image that wasn't made are left out", [s["target"]["view"] for s in job["steps"]] == ["duo", "old"]
+          and len(job["left"]) == 2, job)
+    level, text = batch.outcome({"steps": [], "failed": [], "added": [{"id": "duo"}], "changed": True}, job)
+    check("and that is said", level == "warn" and "no master for ircut" in text
+          and "not run: Star removal on ircut, Noise reduction on ircut_starless" in text, text)
 
 
 # --- the server -----------------------------------------------------------------------------

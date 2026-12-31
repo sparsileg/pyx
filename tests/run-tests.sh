@@ -359,6 +359,14 @@ check "batch: a bad setting names its step" 1 "step 1, Sharpening: --stars: a nu
 batch_file c 'star-removal duo {}' 'sharpen ircut {}' 'sharpen duo {}'
 check "batch: steps in an odd order" 0 "duo: Sharpening works best before Star removal" -- run_batch c
 check "batch: images are in the batch, not the command" 1 "give one batch; its steps say" -- "$batch" -n "$work/c.json" duo
+# a stacking step: WBPP's groups must be the images the step names
+printf '{"pyx_batch": 2, "steps": [{"process": "stack", "folder": "%s", "images": ["ircut"]}, {"process": "sharpen", "image": "ircut:broad"}]}' \
+  "$broad" >"$work/s.json"
+check "batch: stacking doesn't take a name that is there" 2 "already has an image ircut, so step 1, Run WBPP" -- run_batch s
+run_stack() { PI_PROJECT="$work/p.pxiproject" "$batch" -n "$work/s.json" 2>&1; }
+check "batch: stacking, then a step on its image" 0 "1\. Run WBPP on .*drizzle 2x; adds ircut to the project" -- run_stack
+sed -i 's/"ircut"\]/"ircut", "duo"]/' "$work/s.json"
+check "batch: stacking would make other images" 1 "WBPP would make ircut of these frames, but the batch's step says ircut and duo" -- run_stack
 echo '{"pyx_batch": 1, "steps": []}' >"$work/c.json"
 check "batch: an old batch file" 1 "put it together again" -- run_batch c
 check "batch: no saved batch of that name" 1 "no saved batch nope" -- env PIS_CONFIG="$work/none/config" "$batch" -n nope

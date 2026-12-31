@@ -258,13 +258,20 @@ own form reorders, edits, switches off and removes steps, and saves the batch by
 pi-batch.sh "My usual"
 ```
 
+**Run WBPP** can be the first step: set it up, and press **Add to batch** there. The images it will make are worked
+out from the frames' filters (`duo`, `ircut`) and are listed under **Target** at once, so the steps for them can be
+added before they exist. In the batch, pyx runs WBPP, and then opens the project once, to add the masters and
+do the other steps. The batch doesn't start when the project already has an image of one of those names (outside a
+batch the new one would be `duo1`), so that no step works on an old image by mistake. If a filter gets no
+master, the steps on that image are left out. **Reject Subframes** is not a step: run it first, and look at its list.
+
 A step can also work on an image that an earlier one makes, such as `duo_starless`: it is listed under **Target**
 as soon as the step that makes it is in the batch. Nothing is run unless every image the batch names is there. A
 setting left automatic is worked out from the image; one that is given is used as it is. If a step fails, the
 later steps on that image are left out, and the others go on. `pi-batch.sh --help` has the file format.
 
-The processes are JavaScript modules in `pjsr/process/`, listed with their settings in
-`pjsr/processes.json`; a script such as `pi-sharpen.sh` runs a batch of one. The tools they can use (now
+The processes that work on images are JavaScript modules in `pjsr/process/`. They and the stacking step are
+listed with their settings in `pjsr/processes.json`; a script such as `pi-sharpen.sh` runs a batch of one. The tools they can use (now
 BlurXTerminator, NoiseXTerminator and StarXTerminator) are in `pjsr/engines.js`, and `--engine` chooses one.
 
 ### pi-process-history.sh
