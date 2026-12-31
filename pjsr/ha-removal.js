@@ -224,7 +224,7 @@ function haStrength(R, C, weight, w, h) {
 var HA_RED_DARK = 5;         // too red: this many times the noise under the sky...
 var HA_RED_PIXELS = 3;       // ...in this many pixels side by side
 var HA_RED_PEAK = 3;         // and a peak this many times as bright as what is around the patch
-var HA_RED_SPREAD = 32;      // a dark patch wider than this is no star
+var HA_RED_SPREAD = 64;      // a dark patch wider than this is no star
 var HA_RED_RADIUS = 64;      // the largest radius
 
 // The median and the noise of a whole image, from a part of its pixels; the noise from the

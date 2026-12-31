@@ -92,5 +92,6 @@ redStars("no red stars among white ones", () => {}, s => !s.length);
 redStars("a red star keeps its light", cloud(180, 180, 2, 0.05, 0.05), (s, low) => s.length == 1 && at(s[0]) && low > -1e-4);
 redStars("a red star in bright nebula", (R, G, w) => { cloud(180, 180, 25, 1e-3, 0.4)(R, G, w); cloud(180, 180, 2, 0.05, 0.05)(R, G, w); },
          (s, low) => s.length == 1 && at(s[0]) && low > -1e-4);
+redStars("a very bright red star, dark over 50 pixels", cloud(180, 180, 7, 0.9, 0.05), (s, low) => s.length == 1 && at(s[0]) && s[0].radius > 16 && low > -1e-4);
 redStars("a wide dark patch is no star", cloud(180, 180, 25, 3e-3, 0.1), s => !s.length);
 process.exit(failed);

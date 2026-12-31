@@ -5,9 +5,7 @@
 // background.js have the measuring. When one of its steps fails, the whole process is undone.
 
 function solve(w) {
-   // The history has this step as "Script", with the script's file name and these parameters.
-   Parameters.set("step", "ImageSolver");
-   Parameters.set("run_by", CFG.runBy);
+   nameStep("ImageSolver");
    var S = new ImageSolver;
    S.useDefaultSettings = true;
    S.interactive = false;

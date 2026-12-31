@@ -2,7 +2,7 @@
 // batch of them through, each step on its own image. It is run by pis_project_job (lib/pi-common.sh) in a PixInsight that
 // has the project loaded. Not runnable on its own: the wrapper puts these in one script, in
 // this order: "#engine v8", a line defining CFG, slot1-databases.js (configureGaia, provideMARS), the
-// measuring code (ha-removal.js, background.js, sharpen.js, noise.js), engines.js, this file, the
+// measuring code (ha-removal.js, background.js, halos.js, sharpen.js, noise.js), engines.js, this file, the
 // processes (in process/), and run-batch.js, which calls main(). CFG is the job lib/batch.py writes:
 //   { add: [{ id, path, ...target }],     image files to put in the project first, each as a clone named id (or
 //                                         id1, id2... when the project has an image of that name);
@@ -145,6 +145,35 @@ function workDone(v) {
    look(v.initialProcessing, v.initialProcessing.length);
    look(v.processing, Math.min(v.historyIndex, v.processing.length));
    return done;
+}
+
+// What halo removal took out of an image, for star removal: as hlRecord in halos.js gives it, or null.
+var HALOS_PROPERTY = "PYX:Halos";
+function halosOut(v) {
+   return v.hasProperty(HALOS_PROPERTY) ? JSON.parse(v.propertyValue(HALOS_PROPERTY)) : null;
+}
+
+function keep(v, property, value) {
+   v.setPropertyValue(property, JSON.stringify(value), PropertyType.UTF8String, PropertyAttribute.Storable | PropertyAttribute.Permanent);
+}
+
+// Say what the script does next to an image: the history has that as "Script", with the script's file
+// name and these parameters: step, more ({ name: value }), who ran it and when.
+function nameStep(step, more) {
+   Parameters.clear();   // those of an earlier step
+   Parameters.set("step", step);
+   for (var p in more) Parameters.set(p, more[p]);
+   Parameters.set("run_by", CFG.runBy);
+   Parameters.set("time", new Date().toISOString());
+}
+
+// Change an image to what is in data, as one state of its history, named as above.
+function putChannels(v, data, step, more) {
+   nameStep(step, more);
+   var rect = new Rect(0, 0, v.image.width, v.image.height);
+   v.beginProcess();
+   data.forEach(function (a, c) { v.image.setSamples(a, rect, c); });
+   v.endProcess();
 }
 
 // Run one step, adding to res what it did. Returns whether it worked.

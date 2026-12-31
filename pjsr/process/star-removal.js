@@ -1,10 +1,12 @@
 // process/star-removal.js — the process that takes the stars out of an image. Either the image stays as it
 // is and the project gets a copy without its stars, IMAGE_starless, or (settings.replace) they are taken out
 // of the image itself, which keeps its name and history. If asked for, the project also gets IMAGE_stars,
-// which has the stars alone. See core.js for how a process is run.
+// which has the stars alone. Where halo removal has worked, the speckles it left
+// are smoothed in the starless image (settings.smoothHalos). See core.js for how a process is run.
 //
 // On a linear image the stars image is the image less the starless one, so adding the two gives the
-// image back (but for places the tool made brighter, where the stars image is 0). On a stretched one the stars are unscreened, and screening gives it back.
+// image back (but for places the tool made brighter, where the stars image is 0, and smoothed ones: the
+// speckles are in neither). On a stretched one the stars are unscreened, and screening gives it back.
 
 var GLOW_STARS = 60;          // the brightest stars looked at for a glow left behind
 var GLOW_SKY = 0.05;          // a glow this high, as a part of the sky level, shows
@@ -24,7 +26,8 @@ function copyWindow(w, id) {
       if (/^(PCL:SPFC|Instrument|Observation|Observer)/.test(p) && !to.hasProperty(p))
          to.setPropertyValue(p, v.propertyValue(p), v.propertyType(p), PropertyAttribute.Storable | PropertyAttribute.Permanent);
    });
-   to.setPropertyValue(DONE_PROPERTY, JSON.stringify(workDone(v)), PropertyType.UTF8String, PropertyAttribute.Storable | PropertyAttribute.Permanent);
+   keep(to, DONE_PROPERTY, workDone(v));
+   if (halosOut(v)) keep(to, HALOS_PROPERTY, halosOut(v));
    to.stf = v.stf;
    return c;
 }
@@ -39,6 +42,21 @@ function glows(image, starless) {
       out.push({ x: s.x, y: s.y, height: (shMedian(p.slice(0, GLOW_NEAR + 1)) - shMedian(p.slice(-5))) / sky });
    });
    return out;
+}
+
+// Smooth the speckles left where halos were taken out; original: the image with its stars. Returns a
+// note, or "" when there was nothing to do.
+function smoothHalos(v, original, record) {
+   if (record.w != original.w || record.h != original.h)
+      return "the speckles where halos were removed are left: the image has been cropped or resized since";
+   var noise = original.data.map(function (a) { return haLevel(a, original.w).noise; });
+   // Not one whose removal has been undone since.
+   var out = record.halos.filter(function (m) { return hlIsOut(original, m, noise); });
+   if (!out.length) return "";
+   var image = channels(v.image), grain = hlGrain(1);
+   out.forEach(function (m) { hlSmooth(image, m, out, grain); });
+   putChannels(v, image.data, "Smooth the speckles where halos were removed", { halos: out.length });
+   return "smoothed the speckles where " + (out.length > 1 ? out.length + " halos were" : "a halo was") + " removed";
 }
 
 PROCESSES["star-removal"] = {
@@ -67,9 +85,14 @@ PROCESSES["star-removal"] = {
          P.truncate = true;
          if (!P.executeOn(stars.mainView)) throw new Error("PixelMath failed");
          before.stars = engine.name;   // so that this isn't run on the stars image
-         stars.mainView.setPropertyValue(DONE_PROPERTY, JSON.stringify(before), PropertyType.UTF8String, PropertyAttribute.Storable | PropertyAttribute.Permanent);
+         keep(stars.mainView, DONE_PROPERTY, before);
          notes.push(starsName + ": the stars alone; to put them back: " +
                     (stretched ? "~(~" + name + "*~" + starsName + ")" : name + " + " + starsName) + " in PixelMath");
+      }
+      if (settings.smoothHalos && !stretched && halosOut(v)) {
+         say(0.7, "smoothing where halos were removed");
+         var smoothed = smoothHalos(starless.mainView, original, halosOut(v));
+         if (smoothed) notes.push(smoothed);
       }
       say(0.75, "looking for glows left by bright stars");
       var found = glows(original, channels(starless.mainView.image));

@@ -13,6 +13,7 @@ command line, see the [README](../README.md); every script also explains itself 
 - [Reject subframes](#reject-subframes)
 - [Run WBPP](#run-wbpp)
 - [Gradient and color correction](#gradient-and-color-correction)
+- [Halo removal](#halo-removal)
 - [Sharpening](#sharpening)
 - [Noise reduction](#noise-reduction)
 - [Star removal](#star-removal)
@@ -44,16 +45,17 @@ Run `pyx` to open the page in your browser. From top to bottom:
 | 1 | Reject subframes | A ruined frame is best left out before stacking. |
 | 2 | Run WBPP | Calibrates, aligns and stacks the frames. |
 | 3 | Gradient and color correction | Needs the untouched linear image and its stars. |
-| 4 | Sharpening | It undoes blur, which it reads from the stars, so the stars must still be there and noise reduction must not have changed them. |
-| 5 | Noise reduction | Before star removal, so that the stars and the background get the same treatment. In a comparison on two images of one nebula, this order kept slightly more of the faintest nebula; the other was slightly kinder to faint stars. |
-| 6 | Star removal | Last, because the steps before it need the stars. |
+| 4 | Halo removal | Only for images with wide halos around very bright stars. After the gradient and color steps, so the sky around is even; before sharpening, which would sharpen the halo too. |
+| 5 | Sharpening | It undoes blur, which it reads from the stars, so the stars must still be there and noise reduction must not have changed them. |
+| 6 | Noise reduction | Before star removal, so that the stars and the background get the same treatment. In a comparison on two images of one nebula, this order kept slightly more of the faintest nebula; the other was slightly kinder to faint stars. |
+| 7 | Star removal | Last, because the steps before it need the stars. |
 
-Stretching, combining images and everything after that is yours to do in PixInsight. Work on wide
-halos around bright stars, by hand or with another tool, belongs between steps 3 and 4.
+Stretching, combining images and everything after that is yours to do in PixInsight. If you
+treat halos by hand or with another tool instead, do it at step 4 too.
 
 ## What all the image steps share
 
-These apply to steps 3 to 6, alone or in a batch.
+These apply to steps 3 to 7, alone or in a batch.
 
 **The image must be linear**, except for star removal, which takes either. Pyx calls an image stretched
 when the median of any channel is above 0.15. A very dark stretched image can pass as linear, so don't rely
@@ -71,7 +73,7 @@ the search finds the others around it.
 
 **Two settings are on every form.** *Tool* is the program that does the work, where a step uses one that can be
 swapped; for now each has only one choice. *Timeout* stops a job that hangs: 30 minutes an image for
-gradient and color correction and star removal, an hour for sharpening and noise reduction.
+gradient and color correction, halo removal and star removal, an hour for sharpening and noise reduction.
 
 **The project is replaced only on success.** PixInsight can save only a whole project, so a hidden
 PixInsight loads it, does the work and saves a new copy beside it. The copy takes the old one's
@@ -224,7 +226,8 @@ for blue. It finds the two weights on the image itself.
    first that leaves no dark hole in bright nebula. A hole is an area more than three times the noise below the sky
    level.
 5. **Protect red stars.** Where a star is so red that this would leave it darker than the sky, only the
-   surrounding nebula's Ha is removed, and the star keeps its own light.
+   surrounding nebula's Ha is removed, and the star keeps its own light. A dark patch 64 pixels across or more
+   is taken for something other than a star, and isn't protected.
 
 It assumes that some of the nebula has Ha but little OIII. **Where OIII follows the Ha
 everywhere, the two can't be told apart** and the weights come out too high; set the strength
@@ -252,6 +255,48 @@ end the image gets a stretch on screen, the same in each channel. The data stay 
 
 **Check afterwards.** Pyx reports how well each channel agrees with MARS (its correlation), and
 any MGC warnings. Look for nebula that has been removed as if it were gradient.
+
+## Halo removal
+
+**What it does.** Takes out the wide, round glow that a filter or the optics puts around very bright stars. **The
+star goes with it.** What was behind the star is filled in from what is around it.
+
+This is meant for images whose stars you replace anyway, such as a dual-band image that gets its stars from
+a broadband one. Skip it if you want this image's own bright stars.
+
+**What it assumes**
+
+- The image is linear and still has its stars.
+- A halo is smooth, nearly round, and fades outward.
+- The sky or nebula just outside the halo changes evenly across it.
+
+### How it decides
+
+1. **Find the stars.** It looks at the 60 brightest. A star counts when, in at least one channel, the light 125 pixels from it
+   is more than twice the noise above that at 520 pixels, falls off steeply in between, and is much the same
+   all around. Nebula usually fails the last two.
+2. **Measure each halo**: its center, which can be some pixels away from the star; how far out it reaches, up
+   to 600 pixels; and how large the star's own core is. The brightness at each distance is measured in each channel, on the
+   darker part of each piece of a ring, so that other stars don't count.
+3. **Subtract it.** Halos that overlap are measured three times, each with the others taken out.
+4. **Check the fit.** If what is left is too uneven, that halo is put back and left as it was, with a warning.
+5. **Fill in the core**, 30 to 120 pixels in radius, from the ring just outside it, with grain like the sky's.
+
+Pyx reports each star with the levels before, after and in the sky around, and a list of the stars it chose.
+
+A halo also brings noise, which subtracting can't remove. Streaks and speckles therefore stay
+where it was. [Star removal](#star-removal) smooths them, once noise reduction is done.
+
+**Settings**
+
+| Setting | Default | When to change it |
+|---|---|---|
+| Only the stars at | empty: found by pyx | To add a fainter halo or leave a star alone. Copy the list from an earlier report and change it: `2391,979; 1150,4138`. Each place must be within 30 pixels of its star. |
+| Report only | off | To see which stars it would take, and the levels, without changing the project. Do this first on a new image. |
+
+**Limits.** The limits were set on one image. Nebula finer than the speckles is lost close to the star, and
+anything shown in the filled core is made up. Small stars inside the core are lost. A halo with a hard edge or a strong
+off-center ring doesn't fit this method.
 
 ## Sharpening
 
@@ -387,6 +432,13 @@ linear or stretched, but the stars image is made differently for each.
 
 The job says which applies. After you have stretched a linear pair, use the second formula to combine them.
 
+If Halo removal has worked on the image, pyx then smooths the speckles it left, in the starless image
+only. It measures how strong they are, and replaces each place by an average of what is around it, the
+more so the stronger the halo was there. It then adds grain that matches the image around the halo: as
+strong at each size from 1 to 16 pixels, in each channel, and as much shared between the channels. Larger
+shapes are not made up, so the place can look a little plainer than what is around it. In those places
+the starless and the stars image no longer add up to the original exactly.
+
 Pyx then looks at the 60 brightest stars for a glow left behind in the starless image. It reports those
 where it is more than 5% of the sky level, with the positions of the three strongest. Touch these up by hand.
 
@@ -396,6 +448,7 @@ where it is more than 5% of the sky level, with the positions of the three stron
 |---|---|---|
 | Replace the image with its starless version | off | On to keep one image with one history, instead of adding `IMAGE_starless`. The image with its stars is still in its history. |
 | Make an image of the stars alone too | on | Off when you don't want the stars back. |
+| Smooth the speckles where halos were removed | on | Off to keep the speckles and treat them yourself. It does nothing on images that Halo removal hasn't changed, or that are stretched. |
 
 **What it changes.** Normally your image stays as it is, and `IMAGE_starless` and `IMAGE_stars` are added. They
 have its star solution, header data and screen stretch, but not its history. With *Replace*, the image itself
@@ -403,7 +456,7 @@ loses its stars and only `IMAGE_stars` is added.
 
 **Limits.** If the project already has images with those names, from an earlier run, they stay, and the
 new ones get a number: `IMAGE_stars1`. Delete old ones first to avoid mixing them up. Very bright stars may leave
-a glow or streaks, and wide halos stay in the starless image.
+a glow or streaks. Wide halos stay in the starless image, unless [Halo removal](#halo-removal) was run first.
 
 ## Batches
 

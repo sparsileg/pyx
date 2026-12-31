@@ -22,6 +22,7 @@ finds its settings, and what to do when something goes wrong.
 | [`bin/pi-reject-subframes.sh`](bin/pi-reject-subframes.sh) | Calibrates each session's lights into a work folder, measures them with SubframeSelector and lists the clearly bad frames in the session's `analysis/rejected_FILTER.txt`. |
 | [`bin/pi-wbpp.sh`](bin/pi-wbpp.sh) | Runs WBPP headless on a session or project, leaving out the rejected frames; WBPP does the weighting. Can correct gradients with the MARS sky survey (`--gradient`), and put the masters in the chosen PixInsight project (`--to-project`). Estimates how long the run will take, and learns from each run. |
 | [`bin/pi-mgc.sh`](bin/pi-mgc.sh) | Corrects an image's gradients and colours: runs ImageSolver, BlurXTerminator (correct only), Ha removal (dual-band, if asked for), SpectrophotometricFluxCalibration, MultiscaleGradientCorrection, then SpectrophotometricColorCalibration, each optional, on an image in the chosen PixInsight project, named by its identifier, and saves the project with the steps in the image's history. |
+| [`bin/pi-halos.sh`](bin/pi-halos.sh) | Takes the wide halos of very bright stars out of an image in the chosen PixInsight project, and the stars with them: finds the stars, measures each halo, subtracts it and fills in the star's place. |
 | [`bin/pi-sharpen.sh`](bin/pi-sharpen.sh) | Sharpens an image in the chosen PixInsight project with BlurXTerminator: tries settings on copies of the image in memory, measures each result, and runs it once with the ones that suit that image. |
 | [`bin/pi-denoise.sh`](bin/pi-denoise.sh) | Takes the noise out of an image in the chosen PixInsight project with NoiseXTerminator, as much of it as the image can take: measures how much faint light each setting costs, on made-up stars and nebula added to a copy in memory. |
 | [`bin/pi-stars.sh`](bin/pi-stars.sh) | Takes the stars out of an image in the chosen PixInsight project with StarXTerminator, into two new images: one without its stars and one of the stars alone. |
@@ -107,8 +108,8 @@ less free than a tenth of all memory and 6 GiB; the integration then works in sm
 
 ### The project scripts
 
-`pi-mgc.sh`, `pi-sharpen.sh`, `pi-denoise.sh`, `pi-stars.sh` and `pi-batch.sh` work on images inside a PixInsight
-project. Choose the project once, with the **Project** button at the top of pyx's page (or `PI_PROJECT`, see
+`pi-mgc.sh`, `pi-halos.sh`, `pi-sharpen.sh`, `pi-denoise.sh`, `pi-stars.sh` and `pi-batch.sh` work on images
+inside a PixInsight project. Choose the project once, with the **Project** button at the top of pyx's page (or `PI_PROJECT`, see
 [`config.example`](config.example)); after that the commands name only an image, by its identifier in
 PixInsight's view list. **Close the project in PixInsight first**: the script replaces it with a new copy when
 all went well, and saving the old one afterwards would undo that.
@@ -116,7 +117,7 @@ all went well, and saving the old one afterwards would undo that.
 How each one works and finds its settings is in the guide:
 [what they share](docs/users-guide.md#what-all-the-image-steps-share),
 [gradient and color correction](docs/users-guide.md#gradient-and-color-correction),
-[sharpening](docs/users-guide.md#sharpening), [noise reduction](docs/users-guide.md#noise-reduction),
+[halo removal](docs/users-guide.md#halo-removal), [sharpening](docs/users-guide.md#sharpening), [noise reduction](docs/users-guide.md#noise-reduction),
 [star removal](docs/users-guide.md#star-removal) and [batches](docs/users-guide.md#batches).
 
 ```
@@ -131,6 +132,12 @@ pi-mgc.sh --no-solve --no-bxt --no-spfc --no-spcc MasterLight_ircut   # MGC only
 
 A dual-band filter's bandwidths come from `PI_DUO_BANDWIDTH`, Ha then OIII (`"15 35"`); `--bandwidth` gives
 others, two in the same order or one for both. `--scale` is MGC's gradient scale in pixels (default 1024).
+
+```
+pi-halos.sh --report-only duo              # find the stars with a wide halo and print them; nothing is saved
+pi-halos.sh duo                            # take their halos out, and the stars with them
+pi-halos.sh --at "2391,979; 1150,4138" duo # only those of the stars at these places
+```
 
 ```
 pi-sharpen.sh ircut                    # find the settings, sharpen with them, save the project

@@ -299,6 +299,14 @@ check "mgc: every step off" 1 "nothing to do" -- "$mgc" -n --no-solve --no-bxt -
 check "mgc: bad --ha-strength" 1 "from 1 to 100, not 0" -- "$mgc" -n --narrowband --ha-removal --ha-strength 0 duo
 check "ha-removal.js: weights of made images" 0 "a weight of 1 or more" -- node "$here/ha-removal-tests.js"
 check "background.js: a patch of sky in made images" 0 "no data anywhere" -- node "$here/background-tests.js"
+# pi-halos.sh: its options, and its work on made images.
+halos=$here/../bin/pi-halos.sh
+check "halos: finds the stars by default" 0 "Would run on duo: Halo removal: the stars whose halo stands out; then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$halos" -n duo
+check "halos: stars given, report only" 0 "Halo removal: the stars at 2391,979 and 1150.5,4138; report only" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$halos" -n --at "2391, 979;1150.5,4138;" --report-only duo
+check "halos: bad --at" 1 "--at: places in pixels, such as .*, not 2391 979" -- "$halos" -n --at "2391 979" duo
+check "halos.js: halos taken out of made images" 0 "smoothing leaves the rest alone" -- node "$here/halos-tests.js"
 # pi-sharpen.sh: its options, and its search on made images.
 sharpen=$here/../bin/pi-sharpen.sh
 check "sharpen: automatic by default" 0 "Would run on duo: Sharpening: Sharpen Stars automatic, Adjust Star Halos automatic, Sharpen Nonstellar automatic; stars no smaller than 1.5 pixels; then save" \
@@ -350,6 +358,8 @@ check "stars: new images by default" 0 "StarXTerminator, as two new images, star
   -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n duo
 check "stars: --replace without a stars image warns" 0 "warning: duo: its stars won't be saved" \
   -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n --replace --no-stars-image duo
+check "stars: --no-smooth-halos" 0 "starless and stars; speckles where halos were removed left; then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n --no-smooth-halos duo
 batch_file c 'gradient-color ircut:broad {"haRemoval":true}'
 check "batch: no Ha removal on broadband" 1 "step 1, .*Ha removal is only for dual-band images" -- run_batch c
 batch_file c 'gradient-color duo {}'

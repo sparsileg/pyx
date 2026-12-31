@@ -47,7 +47,7 @@
 # left as it was), 4 it failed on some images, and the project is saved with the others done.
 
 #gui title "Noise reduction"
-#gui order 54
+#gui order 55
 #gui pxproject
 #gui nocwd
 #gui target

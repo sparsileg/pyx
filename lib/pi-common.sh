@@ -165,8 +165,8 @@ job.update(runBy="pyx, " + sys.argv[2], resultPath=sys.argv[3], progressPath=sys
 print("#engine v8\nvar CFG = " + json.dumps(job) + ";")' "$3" "$by" "$result" "$dir/project-progress")
   { echo "$cfg"; cat "$PIS_ROOT/pjsr/open-images.js"; } >"$dir/open.js"
   { echo "$cfg"
-    (cd "$PIS_ROOT/pjsr" && cat slot1-databases.js ha-removal.js background.js sharpen.js noise.js engines.js \
-       core.js process/*.js run-batch.js); } >"$job"
+    (cd "$PIS_ROOT/pjsr" && cat slot1-databases.js ha-removal.js background.js halos.js sharpen.js noise.js \
+       engines.js core.js process/*.js run-batch.js); } >"$job"
   # How many images it adds, and whether it can change the project: not when every step only reports.
   read -r n saves < <(python3 -I -c '
 import json, sys

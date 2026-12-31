@@ -24,7 +24,7 @@
 #   -n, --dry-run          check the project and the images, and say what would be done
 #   -h, --help
 #
-# Run it on the linear image with its stars in, after pi-mgc.sh and before noise reduction, star removal
+# Run it on the linear image with its stars in, after pi-mgc.sh and pi-halos.sh and before noise reduction, star removal
 # and the stretch. It stops on an image that looks stretched, or that BlurXTerminator has
 # sharpened already (correct only doesn't count). It does the same whatever the filter.
 #
@@ -48,7 +48,7 @@
 # left as it was), 4 it failed on some images, and the project is saved with the others done.
 
 #gui title "Sharpening"
-#gui order 53
+#gui order 54
 #gui pxproject
 #gui nocwd
 #gui target

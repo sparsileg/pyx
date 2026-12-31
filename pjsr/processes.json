@@ -32,10 +32,20 @@
       { "key": "spcc", "option": "--no-spcc", "type": "on" }
     ]
   },
+  "halo-removal": {
+    "title": "Halo removal",
+    "script": "pi-halos.sh",
+    "rank": 2,
+    "timeout": 1800,
+    "settings": [
+      { "key": "at", "option": "--at", "type": "text" },
+      { "key": "reportOnly", "option": "--report-only", "type": "off" }
+    ]
+  },
   "sharpen": {
     "title": "Sharpening",
     "script": "pi-sharpen.sh",
-    "rank": 2,
+    "rank": 3,
     "timeout": 3600,
     "settings": [
       { "key": "engine", "option": "--engine", "type": "choice", "choices": ["bxt"], "default": "bxt" },
@@ -49,7 +59,7 @@
   "denoise": {
     "title": "Noise reduction",
     "script": "pi-denoise.sh",
-    "rank": 3,
+    "rank": 4,
     "timeout": 3600,
     "settings": [
       { "key": "engine", "option": "--engine", "type": "choice", "choices": ["nxt"], "default": "nxt" },
@@ -62,12 +72,13 @@
   "star-removal": {
     "title": "Star removal",
     "script": "pi-stars.sh",
-    "rank": 4,
+    "rank": 5,
     "timeout": 1800,
     "settings": [
       { "key": "engine", "option": "--engine", "type": "choice", "choices": ["sxt"], "default": "sxt" },
       { "key": "replace", "option": "--replace", "type": "off" },
-      { "key": "starsImage", "option": "--no-stars-image", "type": "on" }
+      { "key": "starsImage", "option": "--no-stars-image", "type": "on" },
+      { "key": "smoothHalos", "option": "--no-smooth-halos", "type": "on" }
     ]
   }
 }

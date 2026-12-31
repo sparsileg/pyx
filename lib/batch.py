@@ -25,6 +25,7 @@ with open(LIST, encoding="utf-8") as _f:
     PROCESSES = json.load(_f)
 OBJECTS = ("nebula", "galaxy", "cluster")
 NUMBER = re.compile(r"^-?(\d+(\.\d+)?|\.\d+)$")
+PLACE = re.compile(r"^ *(\d+(?:\.\d+)?) *, *(\d+(?:\.\d+)?) *$")
 VIEW = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 SESSION = re.compile(r"-sess-[0-9]{8}$")
 STACK = "stack"
@@ -78,6 +79,14 @@ def value_of(s, text):
     raise Problem(f"{name}: a {'whole ' if s.get('whole') else ''}number from {num(s['min'])} to {num(s['max'])}, not {text}")
 
 
+def places(text):
+    """Places in an image, "X,Y; X,Y": the same text, tidied."""
+    found = [PLACE.match(p) for p in text.split(";") if p.strip()]
+    if not found or not all(found):
+        raise Problem(f'--at: places in pixels, such as "2391,979; 1150,4138", not {text}')
+    return "; ".join(f"{m[1]},{m[2]}" for m in found)
+
+
 def settle(process, given):
     """The settings given, checked, without those that are at their defaults or don't matter."""
     declared = {s["key"]: s for s in PROCESSES[process]["settings"]}
@@ -92,6 +101,8 @@ def settle(process, given):
         v = value_of(s, given[k])
         if v != default_of(s):
             out[k] = v
+    if "at" in out:
+        out["at"] = places(out["at"])
     if process == "gradient-color":
         full = complete(process, out)
         if not any(full[k] for k in ("solve", "correctBlur", "haRemoval", "spfc", "mgc", "spcc")):
@@ -491,10 +502,14 @@ def describe(step, target):
         text = f"intensity {auto('intensity')}, color {auto('color')}"
         if s["intensity"] is None or s["color"] is None:
             text += f"; {s['strength']}"
+    elif step["process"] == "halo-removal":
+        text = f"the stars at {words(s['at'].split('; '))}" if s["at"] else "the stars whose halo stands out"
     else:
         text = engine_name(s["engine"]) + (
             ", replacing the image with its starless version" + (", and a new image of the stars" if s["starsImage"] else "") if s["replace"]
             else ", as " + ("two new images, starless and stars" if s["starsImage"] else "a new starless image"))
+        if not s["smoothHalos"]:
+            text += "; speckles where halos were removed left"
     return text + ("; report only" if s.get("reportOnly") else "")
 
 
@@ -629,7 +644,8 @@ def outcome(r, job):
             parts.append(f"not run: {', '.join(left)}")
         if stack["missing"] or stack["level"] != "ok":
             level = "warn"
-    parts.append("project saved" if r["changed"] else "report only, nothing changed")
+    only = all(s["settings"].get("reportOnly") for s in job["steps"])
+    parts.append("project saved" if r["changed"] else "report only, nothing changed" if only else "nothing changed")
     return level, "; ".join(parts)
 
 

@@ -15,6 +15,8 @@
 #       --replace          take the stars out of VIEW itself instead of making VIEW_starless. Its history
 #                          goes on in the one image, and the image with its stars can be had back there
 #       --no-stars-image   don't make VIEW_stars
+#       --no-smooth-halos  leave the speckles that pi-halos.sh left where it took halos out. Otherwise they are
+#                          smoothed in the starless image; it does nothing on images without that
 #       --timeout S        give PixInsight up to S seconds (default 1800 an image)
 #   -n, --dry-run          check the project and the images, and say what would be done
 #   -h, --help
@@ -38,13 +40,14 @@
 # left as it was), 4 it failed on some images, and the project is saved with the others done.
 
 #gui title "Star removal"
-#gui order 55
+#gui order 56
 #gui pxproject
 #gui nocwd
 #gui target
 #gui option --engine default=sxt "choices=sxt:StarXTerminator" "label=Tool"
 #gui option --replace "label=Replace the image with its starless version"
 #gui option --no-stars-image invert "label=Make an image of the stars alone too"
+#gui option --no-smooth-halos invert "label=Smooth the speckles where halos were removed"
 #gui option --timeout "label=Timeout (s)"
 
 {  # read in full before running, so editing this file can't change a run

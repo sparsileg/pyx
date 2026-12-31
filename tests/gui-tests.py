@@ -110,7 +110,7 @@ def parsing(work):
     check("Sharpening's form", sh["title"] == "Sharpening" and so["--min-star"]["choices"] == ["1.4", "1.5", "1.8", "2.0"]
           and all(so[o].get("fresh") for o in ("--stars", "--halos", "--nebula", "--report-only")), so["--min-star"])
 
-    process = ["pi-mgc.sh", "pi-sharpen.sh", "pi-denoise.sh", "pi-stars.sh", "pi-batch.sh"]
+    process = ["pi-mgc.sh", "pi-halos.sh", "pi-sharpen.sh", "pi-denoise.sh", "pi-stars.sh", "pi-batch.sh"]
     check("the processes, in the order they are used, under one heading",
           [s["name"] for s in scripts if s["name"] in process] == process and by["pi-mgc.sh"]["section"] == "Process")
     check("target hint: the images and what they are come from the top of the page",
@@ -120,7 +120,8 @@ def parsing(work):
           and not by["pi-wbpp.sh"]["target"] and not by["pi-batch.sh"]["target"])
     check("batch hint", [n for n in by if by[n]["batch"]] == ["pi-batch.sh"])
     check("a tool can be chosen for each process that has one",
-          all(any(o["long"] == "--engine" and o["choices"] for o in by[n]["options"]) for n in process[:-1]))
+          all(any(o["long"] == "--engine" and o["choices"] for o in by[n]["options"])
+              for n in process[:-1] if n != "pi-halos.sh"))
     wbpp = {o["long"]: o for o in by["pi-wbpp.sh"]["options"]}
     check("a stacking step has Run WBPP's settings", {s["option"] for s in batch.PROCESSES["stack"]["settings"]}
           == {o for o in wbpp if not wbpp[o].get("omit")} - {"--gui", "--dry-run", "--timeout", "--to-project", "--help"}, list(wbpp))
