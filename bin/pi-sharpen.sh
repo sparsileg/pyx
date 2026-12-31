@@ -39,8 +39,8 @@
 #                          bright stars
 #   Sharpen Stars          the most that leaves the stars no smaller than --min-star
 #   Sharpen Nonstellar     up from 0.3 while each step adds at least a tenth to the nebula detail
-# A trial is rejected if it makes a dark ring around a star (looked for in each channel) or raises the
-# sky's noise by over 5%. If even the gentlest settings are rejected, the project is left as it was.
+# A trial is rejected if it makes a dark ring around a star (looked for in each channel) deeper than 1.5
+# times the sky's noise, or raises that noise by over 5%. If even the gentlest settings are rejected, the project is left as it was.
 # BlurXTerminator measures the PSF itself, unless some part of the image has too few stars for that:
 # then it is given the star size measured over the whole image.
 #

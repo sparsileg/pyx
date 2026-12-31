@@ -20,7 +20,7 @@ function image({ fwhm = 3, haze = 1, detail = 0, noisy = 1, ring = 0, list = sta
     for (let y = 0; y < W; ++y)
       for (let x = 0; x < W; ++x) {
         const neb = Math.max(0, y / W - 0.6) * 1e-3;
-        d[y * W + x] = SKY + neb + neb * detail * 0.3 * Math.sin(x * 1.3) * Math.sin(y * 1.1) + noisy * n[y * W + x];
+        d[y * W + x] = SKY + neb + neb * detail * 0.05 * Math.sin(x * 1.3) * Math.sin(y * 1.1) + noisy * n[y * W + x];
       }
     list.forEach((s, k) => {
       const sg = fwhm / 2.3548, x0 = Math.round(s.x), y0 = Math.round(s.y);
@@ -52,6 +52,10 @@ function search(want, effect = usual) {
 }
 check("the original's star size", Math.abs(P.fwhm - 3) < 0.05, P.fwhm);
 check("its fewest stars in a tile", P.tileStars > 50, P.tileStars);
+const raised = image({});
+raised.data.forEach(d => d.forEach((v, i) => { d[i] = v + 0.01; }));
+const limits = shPrepare(raised).ringLimit;
+check("the limit for rings doesn't change with the sky's level", P.ringLimit.every((v, c) => Math.abs(limits[c] / v - 1) < 0.02), [P.ringLimit, limits]);
 let r = search({});
 check("found: each setting to where it stops helping", r.got == "0.5 -0.2 0.7" && !r.warnings.length, r);
 r = search({ floor: 2 });

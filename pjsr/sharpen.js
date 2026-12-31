@@ -13,7 +13,7 @@ var SH_HALOS_MIN = -0.5;      // the least BlurXTerminator takes
 var SH_NEBULA_MIN = 0.3, SH_NEBULA_MAX = 0.9;
 var SH_HAZE_STEP = 0.01;      // a halo step must take out this part of the original haze
 var SH_DETAIL_STEP = 0.1;     // a nebula step must bring this part of the detail gained by then
-var SH_RING_SKY = 0.05;       // a ring this deep, as a part of the sky level, shows
+var SH_RING_NOISE = 1.5;      // a ring this deep, in times the sky's noise, shows once stretched
 var SH_NOISE_RISE = 0.05;     // the sky's noise may rise by this part
 var SH_PSF_TILE = 512;        // BlurXTerminator measures the stars in tiles of this size
 var SH_PSF_STARS = 3;         // and pyx leaves it to that with this many stars in each
@@ -201,9 +201,9 @@ function shPrepare(image) {
    P.sky = all.slice(Math.floor(n * 0.03), Math.ceil(n * 0.13));
    P.nebula = all.slice(Math.floor(n * 0.9), Math.ceil(n * 0.995));
 
+   // By the noise alone, not the sky's level: that has an offset, which says nothing about what shows.
    P.ringLimit = image.data.map(function (c) {
-      function over(f) { return shMedian(P.sky.map(function (a) { return f(a.at.map(function (p) { return c[p]; })); })); }
-      return Math.max(SH_RING_SKY * over(shMedian), over(shSpread));
+      return SH_RING_NOISE * shMedian(P.sky.map(function (a) { return shSpread(a.at.map(function (p) { return c[p]; })); }));
    });
    P.dips = image.data.map(function (c) {
       return P.ringStars.map(function (s) { return shDip(shProfile(c, w, s, SH_RING_RADIUS)); });

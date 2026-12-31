@@ -411,7 +411,7 @@ def sharpen_trials(rows, before):
         detail = f"{1e6 * t['detail']:.3f}" if t.get("detail") is not None else "-"
         print(f"    {n:5}  {t['stars']:5g}  {t['halos']:5g}  {t['nebula']:6g}  {t['fwhm']:6.2f} px  {haze:>9}  {detail:>13}  "
               f"{100 * t['noise']:+8.1f}%  {100 * t['ring']['depth']:3.0f}%  {t['verdict'] or 'passed'}")
-    print("    (star size: FWHM; nebula detail: in millionths; ring: the deepest new dark ring around a star, 100% being the limit)")
+    print("    (star size: FWHM; nebula detail: in millionths; ring: the deepest new dark ring around a star, 100% being the limit, 1.5 times the sky's noise)")
 
 
 def report_step(s):

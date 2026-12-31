@@ -200,7 +200,7 @@ each result. Adjust Star Halos goes down from 0 while each step of 0.1 takes out
 light around the bright stars. Sharpen Stars is the most that leaves the stars no smaller than
 `--min-star` (their FWHM: 1.4, 1.5, 1.8 or 2.0 pixels; default 1.5). Sharpen Nonstellar goes up from
 0.3 while each step adds at least a tenth to the nebula detail. A trial that makes a dark ring around
-a star, in any channel, or raises the sky's noise by over 5% is rejected. If nothing passes, the project
+a star, in any channel, deeper than 1.5 times the sky's noise, or raises that noise by over 5%, is rejected. If nothing passes, the project
 stays as it was.
 
 It prints every trial with its figures and why it was passed over. The image's history gets one
