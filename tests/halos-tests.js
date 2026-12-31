@@ -3,7 +3,7 @@
 const fs = require("fs"), path = require("path");
 const load = f => fs.readFileSync(path.join(__dirname, "../pjsr", f), "utf8");
 const H = new Function(["ha-removal.js", "sharpen.js", "halos.js"].map(load).join("\n") +
-  "; return { haLevel, hlFind, hlStar, hlRemove, hlRecord, hlIsOut, hlShare, hlSmooth, hlGrain, hlGrainOf, hlGrainLike };")();
+  "; return { haLevel, hlFind, hlStar, hlRemove, hlRecord, hlIsOut, hlShare, hlSmooth, hlLevel, hlGrain, hlGrainOf, hlGrainLike };")();
 
 const W = 1700, HT = 1300, SKY = 1e-3, NOISE = 1e-5, GRADIENT = 6e-5;
 const HALO = { x: 700, y: 640, cx: 704, cy: 637 };
@@ -77,11 +77,11 @@ check("the rest of the image is untouched", [[1400, 620], [20, 20], [300, 1000]]
 check("nothing out of range", im.data.every(a => a.every(v => v >= 0 && v <= 1)));
 check("nothing left to find", !H.hlFind(im, N).length, H.hlFind(im, N));
 
-const places = [[1400, 620, "no halo"], [300, 1000, "nebula"], [1690, 1290, "edge"]];
+const places = [[1400, 620, "no halo"], [300, 1000, "nebula"], [1690, 1290, "nebula"]];
 const im2 = image(), copy = im2.data[0].slice();
 const none = H.hlRemove(im2, places.map(([x, y]) => x > 1600 ? { x, y } : H.hlStar(im2, x + 9, y - 9, 30)), noise(im2));
 check("a place without a halo that can be measured is left", !none.done.length && none.left.length == 3
-  && none.left[0].why.includes("no halo") && none.left[1].why.includes("nebula") && none.left[2].why.includes("edge")
+  && none.left[0].why.includes("no halo") && none.left[1].why.includes("nebula") && none.left[2].why.includes("nebula")
   && im2.data[0].every((v, p) => v == copy[p]), none.left);
 
 const rough = image({ speckle: 0.2 }), RN = noise(rough), before = { ...rough, data: rough.data.map(a => a.slice()) };
@@ -131,6 +131,55 @@ const wd = H.hlRemove(wavy, [{ x: HALO.x, y: HALO.y }], wavyNoise).done;
 H.hlSmooth(wavy, wd[0], wd, H.hlGrain(1));
 const lumps = over(wavy.data[0], 80, 160).spread;
 check("no mottling made up from nebula", lumps < 2e-5, lumps);
+
+// A halo that fades slowly is taken out to its end, not stopped where a ring of it is left.
+const wide = image({ halo: 0 }), wideNoise = noise(wide);
+for (let y = 0; y < HT; ++y) for (let x = 0; x < W; ++x) {
+  const d = Math.hypot(x - HALO.x, y - HALO.y);
+  wide.data[0][y * W + x] += 3e-4 * Math.exp(-d / 90) + 0.9 * Math.exp(-d * d / 72);
+}
+H.hlRemove(wide, [{ x: HALO.x, y: HALO.y }], wideNoise);
+const rings = [[80, 140], [140, 200], [200, 260], [260, 320], [320, 380]].map(([r, q]) => over(wide.data[0], r, q).level);
+check("no ring left of a wide halo", Math.max(...rings) - Math.min(...rings) < 5e-6, rings);
+
+// A star in a corner, with a quarter of its halo in the image.
+const corner4 = image({ halo: 0 }), cx = W - 60, cy = HT - 50, cornerNoise = noise(corner4), clean = corner4.data[0].slice();
+for (let y = 0; y < HT; ++y) for (let x = 0; x < W; ++x) {
+  const d = Math.hypot(x - cx, y - cy);
+  corner4.data[0][y * W + x] += 1e-3 * Math.exp(-d / 50) + 0.9 * Math.exp(-d * d / 50);
+}
+const c4 = H.hlRemove(corner4, [{ x: cx, y: cy }], cornerNoise);
+const rest = [[70, 100], [100, 150], [150, 220]].map(([r, q]) => {
+  const v = [];
+  for (let y = cy - q; y < HT; y += 2) for (let x = cx - q; x < W; x += 2) {
+    const d = Math.hypot(x - cx, y - cy);
+    if (d >= r && d < q) v.push(corner4.data[0][y * W + x] - clean[y * W + x]);
+  }
+  return v.sort((p, q) => p - q)[v.length >> 1];
+});
+check("a star in a corner", c4.done.length == 1 && rest.every(v => Math.abs(v) < 1e-5), [c4.left, rest]);
+check("the record: the corner's halo is out", H.hlIsOut(corner4, c4.done[0], cornerNoise));
+
+// Faint circles: a dark disc with a bright ring is evened out, nebula on one side is kept, and so is the rest.
+const quiet = H.hlGrain(9), flat = { w: W, h: HT, data: [Float32Array.from({ length: W * HT }, (q, p) => sky(p % W) + NOISE * quiet())] };
+const faint = flat.data[0], base = faint.slice(), spot = { x: HALO.x, y: HALO.y, cx: HALO.cx, cy: HALO.cy, core: 40, outer: 280 };
+const cloud = (x, y) => 4e-5 * Math.exp(-((x - HALO.cx - 150) ** 2 + (y - HALO.cy) ** 2) / 2 / 45 ** 2);
+for (let y = 0; y < HT; ++y) for (let x = 0; x < W; ++x) {
+  const d = Math.hypot(x - HALO.cx, y - HALO.cy);
+  faint[y * W + x] += cloud(x, y) + (d < 180 ? -2e-5 : d < 280 ? 2e-5 : 0);
+}
+H.hlLevel(flat, spot);
+const change = (x0, y0) => {   // from the sky without circles, in a block of 30 there
+  let t = 0;
+  for (let y = y0 - 15; y < y0 + 15; ++y) for (let x = x0 - 15; x < x0 + 15; ++x) t += faint[y * W + x] - base[y * W + x];
+  return t / 900;
+};
+const ringsLeft = [[-100, 0], [0, 100], [0, -100], [-230, 0], [0, 230], [0, -230]].map(([x, y]) => change(HALO.cx + x, HALO.cy + y));
+check("a faint circle is evened out", ringsLeft.every(v => Math.abs(v) < 8e-6), ringsLeft);
+const kept = change(HALO.cx + 120, HALO.cy);
+check("nebula on one side of it is kept", kept > 2e-5, kept);
+check("evening out leaves the rest alone", [[100, 100], [1400, 1200], [HALO.cx + 330, HALO.cy]].every(([x, y]) =>
+  Math.abs(faint[y * W + x] - base[y * W + x] - cloud(x, y)) < 1e-9));
 
 // Grain in clumps, much of it shared by the first two channels: what is made to be like it measures the same.
 const S = 400, all = Array.from({ length: S * S }, (q, i) => i), white = H.hlGrain(5);

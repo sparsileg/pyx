@@ -26,7 +26,7 @@
 # them in the starless image, after noise reduction.
 #
 # It prints the stars it took, as a list for --at: to leave one out or to add one, run it again on the
-# image as it was with that list changed. A halo that can't be told from the nebula around it is left as it is.
+# image as it was with that list changed. A star close to a corner or an edge may have to be added that way. A halo that can't be told from the nebula around it is left as it is.
 #
 # The project is the one chosen at the top of pyx's page (PI_PROJECT; see config.example). It is saved
 # beside the old one, which it then replaces: that needs as much free space again on its drive (not with

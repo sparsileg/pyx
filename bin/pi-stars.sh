@@ -15,8 +15,9 @@
 #       --replace          take the stars out of VIEW itself instead of making VIEW_starless. Its history
 #                          goes on in the one image, and the image with its stars can be had back there
 #       --no-stars-image   don't make VIEW_stars
-#       --no-smooth-halos  leave the speckles that pi-halos.sh left where it took halos out. Otherwise they are
-#                          smoothed in the starless image; it does nothing on images without that
+#       --no-smooth-halos  leave the speckles and faint circles that pi-halos.sh left where it took halos out.
+#                          Otherwise they are smoothed and evened out in the starless image; it does nothing on
+#                          images without that
 #       --timeout S        give PixInsight up to S seconds (default 1800 an image)
 #   -n, --dry-run          check the project and the images, and say what would be done
 #   -h, --help

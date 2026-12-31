@@ -19,10 +19,13 @@ var HL_UNEVEN = 0.5;          // and differ less than this around the circle, as
 var HL_STEP = 1.09;           // from one ring to the next
 var HL_RING0 = 10;            // the first ring's radius
 var HL_SIZES = [280, 360, 460, 600];   // how far out a halo may reach
-var HL_GONE = 0.4;            // it ends where it is under this many times the noise
+var HL_GONE = 0.2;            // it ends where it is under this many times the noise
+var HL_FADE = 0.15;           // and is brought down to nothing over this last part of its reach
+var HL_PART = 4;              // the sectors of a ring that must be in the image: a quarter, for a star in a corner
 var HL_SKY = 1.28;            // the sky is measured from its end to this many times as far
 var HL_BLOCK = 24;            // in blocks of this size
 var HL_SECTORS = 16;
+var HL_ONE_SIDED = 0.45;      // the middle of the sky measured is this far off, as a part of its reach
 var HL_LOW = 0.42;            // the part of a sector's pixels taken to be free of stars
 var HL_DARK = 0.35;           // the part of a ring's sectors sure to be free of bright stars
 var HL_BEND = 0.02;           // a halo's shape grows less round by at most this from one ring to the next
@@ -80,7 +83,7 @@ function hlDot(a, b) {
 }
 
 // The level of each sector of a thin ring, those with too few pixels in the image left out.
-function hlRing(a, w, h, x, y, radius) {
+function hlRing(a, w, h, x, y, radius, least) {
    var out = [];
    for (var k = 0; k < HL_SECTORS; ++k) {
       var v = [];
@@ -92,7 +95,7 @@ function hlRing(a, w, h, x, y, radius) {
          }
       if (v.length > 60) out.push(hlQuantile(v, 0.4));
    }
-   if (out.length < HL_SECTORS / 2) return null;
+   if (out.length < (least || HL_SECTORS / 2)) return null;
    return { level: hlQuantile(out, 0.5), spread: hlQuantile(out, 0.75) - hlQuantile(out, 0.25) };
 }
 
@@ -159,7 +162,7 @@ function hlFind(image, noise) {
 // centre, and the radii of the core and of the halo; or { x, y, why } when it can't be measured.
 function hlMeasure(image, star, noise) {
    var w = image.w, h = image.h, best = null, sky = [], m = { x: star.x, y: star.y, cx: star.x, cy: star.y };
-   function ring(c, r, x, y) { return hlRing(image.data[c], w, h, x === undefined ? m.x : x, y === undefined ? m.y : y, r); }
+   function ring(c, r, x, y) { return hlRing(image.data[c], w, h, x === undefined ? m.x : x, y === undefined ? m.y : y, r, HL_PART); }
    for (var c = 0; c < image.data.length; ++c) {
       var near = ring(c, HL_NEAR), far = ring(c, HL_FAR);
       if (!near || !far) return { x: m.x, y: m.y, why: "it is too close to the edge" };
@@ -235,6 +238,23 @@ function hlFitRing(rows, values, damp) {
    return { fit: fit, e: e };
 }
 
+// A plane through the levels of the sky around a halo, leaving out stars and nebula. rows: [1, x, y], as parts of
+// the sky's reach.
+function hlPlane(rows, values) {
+   // Sky on one side only, as for a star in a corner, says too little of its slope to go by at the star.
+   var mx = 0, my = 0;
+   rows.forEach(function (b) { mx += b[1] / rows.length; my += b[2] / rows.length; });
+   if (Math.hypot(mx, my) > HL_ONE_SIDED) return [hlQuantile(values, 0.5), 0, 0];
+   var weights = rows.map(function () { return 1; }), sky;
+   for (var it = 0; it < 15; ++it) {
+      sky = hlFit(rows, values, weights, 0);
+      var e = rows.map(function (b, i) { return values[i] - hlDot(sky, b); });
+      var s = 1.48 * hlQuantile(e.map(Math.abs), 0.5) + 1e-12;
+      weights = e.map(function (v) { return Math.abs(v / s) > 1.5 ? 0 : 1 / (1 + v * v / s / s); });
+   }
+   return sky;
+}
+
 // Fit a halo's light in one channel: { rings, sky, left }: for each ring its level and harmonics; the plane
 // of the sky; and how uneven it leaves the rings, as a part of the halo.
 function hlFitChannel(a, w, h, m, noise) {
@@ -249,13 +269,7 @@ function hlFitChannel(a, w, h, m, noise) {
          values.push(hlQuantile(v, 0.4));
       }
    if (rows.length < 30) return null;
-   var weights = rows.map(function () { return 1; }), sky;
-   for (var it = 0; it < 15; ++it) {
-      sky = hlFit(rows, values, weights, 0);
-      var e = rows.map(function (b, i) { return values[i] - hlDot(sky, b); });
-      var s = 1.48 * hlQuantile(e.map(Math.abs), 0.5) + 1e-12;
-      weights = e.map(function (v) { return Math.abs(v / s) > 1.5 ? 0 : 1 / (1 + v * v / s / s); });
-   }
+   var sky = hlPlane(rows, values);
 
    var count = hlRings(R), step = Math.log(HL_STEP), bins = [];
    for (i = 0; i < count * HL_SECTORS; ++i) bins.push([]);
@@ -278,8 +292,11 @@ function hlFitChannel(a, w, h, m, noise) {
          if (!bin.length) continue;
          sectors.push(hlQuantile(bin, HL_LOW)); from.push(circle[k]);
       }
-      if (sectors.length < HL_SECTORS / 2) { raw.push(null); continue; }
-      var free = hlFitRing(from, sectors, 0.15), fit = free.fit;
+      if (sectors.length < HL_PART) { raw.push(null); continue; }
+      // With less than half of the ring in the image, it is taken to be round.
+      var half = sectors.length >= HL_SECTORS / 2;
+      var free = hlFitRing(half ? from : from.map(function () { return [1]; }), sectors, 0.15);
+      var fit = half ? free.fit : [free.fit[0], 0, 0, 0, 0];
       // The shape of the ring, as parts of its level, follows that of the one inside it: where the halo is faint,
       // stars beside it would bend it towards them. Then its level again, with that shape.
       var bent = fit.map(function (v, k) {
@@ -311,7 +328,7 @@ function hlFitChannel(a, w, h, m, noise) {
          for (k = 1; k < 5; ++k) sum[k] += g * q[k] / Math.max(1e-7, Math.abs(q[0]));
       }
       if (!n) { rings.push(null); continue; }
-      var t = Math.max(0, Math.min(1, (R - HL_RING0 * Math.pow(HL_STEP, i)) / (0.35 * R)));
+      var t = Math.max(0, Math.min(1, (R - HL_RING0 * Math.pow(HL_STEP, i)) / (HL_FADE * R)));
       var level = Math.exp(sum[0] / n) * t * t * (3 - 2 * t);
       rings.push([level].concat(sum.slice(1).map(function (v) { return Math.max(-0.5, Math.min(0.5, v / n)) * level; })));
    }
@@ -407,14 +424,74 @@ function hlRemove(image, stars, noise) {
       m.rings = fits.map(function (f) { return f.found[k].rings; });
       m.sky = fits.map(function (f) { return f.found[k].sky; });
       m.left = fits.map(function (f) { return f.found[k].left; });
-      m.before = image.data.map(function (a) { return hlRing(a, w, h, m.cx, m.cy, m.at).level; });
+      m.before = image.data.map(function (a) { return hlRing(a, w, h, m.cx, m.cy, m.at, HL_PART).level; });
    });
    image.data = fits.map(function (f, c) {
       halos.forEach(function (m) { hlFill(f.data, w, h, m, noise[c], grain); });
       return f.data;
    });
-   halos.forEach(function (m) { m.after = image.data.map(function (a) { return hlRing(a, w, h, m.cx, m.cy, m.at).level; }); });
+   halos.forEach(function (m) { m.after = image.data.map(function (a) { return hlRing(a, w, h, m.cx, m.cy, m.at, HL_PART).level; }); });
    return { done: halos, left: left };
+}
+
+// Level what is left of a halo's circle in the image without its stars, changing its data: the subtraction is right
+// to a few percent of the sky, and sharpening and noise reduction make what is left stand out more. Each ring's
+// sectors are compared with a plane fitted to the sky outside the halo, and only what most of them share, all
+// brighter or all darker, is taken out, the same all around: nebula on one side stays as it is.
+var HL_LEVEL_RING = 20;       // the rings' width
+var HL_LEVEL_SHARE = 0.3;     // this part of the sectors may differ less from the sky than what is taken out, or not at all
+var HL_LEVEL_MOST = 0.1;      // no more than this is changed, as a part of the sky
+var HL_LEVEL_END = 1.15;      // it goes this far, in the halo's reach
+function hlLevel(image, m) {
+   var w = image.w, h = image.h, R = m.outer * HL_LEVEL_END, far = R * HL_SKY, count = Math.ceil(R / HL_LEVEL_RING), B = HL_LEVEL_RING;
+   return image.data.map(function (a) {
+      // The medians of small blocks: rings are made of them.
+      var rows = [], values = [], bins = [];
+      for (var i = 0; i < count * HL_SECTORS; ++i) bins.push([]);
+      var blocks = [], b = 10;
+      for (var y = Math.max(0, Math.round(m.cy - far)); y <= Math.min(h, m.cy + far) - b; y += b)
+         for (var x = Math.max(0, Math.round(m.cx - far)); x <= Math.min(w, m.cx + far) - b; x += b) {
+            var dx = x + b / 2 - m.cx, dy = y + b / 2 - m.cy, d = Math.hypot(dx, dy);
+            if (d > far) continue;
+            var v = new Float64Array(b * b);
+            for (var j = 0; j < b; ++j) for (i = 0; i < b; ++i) v[j * b + i] = a[(y + j) * w + x + i];
+            var q = { dx: dx, dy: dy, d: d, level: hlQuantile(v, 0.5) };
+            if (d < R) blocks.push(q);
+            else { rows.push([1, dx / far, dy / far]); values.push(q.level); }
+         }
+      if (rows.length < 100) return 0;
+      var sky = hlPlane(rows, values);
+      blocks.forEach(function (q) {
+         var k = Math.floor((Math.atan2(q.dy, q.dx) / (2 * Math.PI) + 1) * HL_SECTORS + 0.5) % HL_SECTORS;
+         bins[Math.min(count - 1, Math.floor(q.d / B)) * HL_SECTORS + k].push(q.level - sky[0] - sky[1] * q.dx / far - sky[2] * q.dy / far);
+      });
+      var off = [];
+      for (i = 0; i < count; ++i) {
+         // the ring and its neighbours, for the innermost have few blocks
+         var sectors = [];
+         for (var k = 0; k < HL_SECTORS; ++k) {
+            var all = [];
+            for (j = Math.max(0, i - 1); j <= Math.min(count - 1, i + 1); ++j) all = all.concat(bins[j * HL_SECTORS + k]);
+            if (all.length) sectors.push(hlQuantile(all, 0.5));
+         }
+         if (sectors.length < HL_PART) { off.push(0); continue; }
+         var low = hlQuantile(sectors, HL_LEVEL_SHARE), high = hlQuantile(sectors, 1 - HL_LEVEL_SHARE), most = HL_LEVEL_MOST * Math.abs(sky[0]);
+         off.push(low > 0 ? Math.min(low, most) : high < 0 ? Math.max(high, -most) : 0);
+      }
+      off = off.map(function (v, i) {
+         return (off[Math.max(0, i - 1)] + 2 * v + (i + 1 < count ? off[i + 1] : 0)) / 4;
+      });
+      var end = m.outer;
+      for (y = Math.max(0, Math.round(m.cy - R)); y < Math.min(h, m.cy + R); ++y)
+         for (x = Math.max(0, Math.round(m.cx - R)); x < Math.min(w, m.cx + R); ++x) {
+            d = Math.hypot(x - m.cx, y - m.cy);
+            if (d >= R) continue;
+            var u = Math.max(0, Math.min(count - 1.001, d / B - 0.5)), n = Math.floor(u), f = u - n;
+            var fade = d < end ? 1 : (R - d) / (R - end);
+            a[y * w + x] = Math.max(0, a[y * w + x] - fade * (off[n] * (1 - f) + off[n + 1] * f));
+         }
+      return off.reduce(function (t, v) { return Math.abs(v) > Math.abs(t) ? v : t; }, 0);
+   });
 }
 
 // What hlSmooth needs of the halos taken out, to be kept with the image.
@@ -429,7 +506,7 @@ function hlRecord(image, done) {
 // Whether a halo's star is still out of the image: not when its removal has been undone.
 function hlIsOut(image, m, noise) {
    return image.data.every(function (a, c) {
-      var v = [], ring = hlRing(a, image.w, image.h, m.x, m.y, m.core + 20);
+      var v = [], ring = hlRing(a, image.w, image.h, m.x, m.y, m.core + 20, HL_PART);
       for (var y = Math.round(m.y) - 4; y <= m.y + 4; ++y)
          for (var x = Math.round(m.x) - 4; x <= m.x + 4; ++x)
             if (x >= 0 && y >= 0 && x < image.w && y < image.h) v.push(a[y * image.w + x]);

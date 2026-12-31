@@ -2,7 +2,7 @@
 // is and the project gets a copy without its stars, IMAGE_starless, or (settings.replace) they are taken out
 // of the image itself, which keeps its name and history. If asked for, the project also gets IMAGE_stars,
 // which has the stars alone. Where halo removal has worked, the speckles it left
-// are smoothed in the starless image (settings.smoothHalos). See core.js for how a process is run.
+// are smoothed in the starless image, and faint circles evened out (settings.smoothHalos). See core.js for how a process is run.
 //
 // On a linear image the stars image is the image less the starless one, so adding the two gives the
 // image back (but for places the tool made brighter, where the stars image is 0, and smoothed ones: the
@@ -44,7 +44,7 @@ function glows(image, starless) {
    return out;
 }
 
-// Smooth the speckles left where halos were taken out; original: the image with its stars. Returns a
+// Smooth the speckles left where halos were taken out, and even out faint circles; original: the image with its stars. Returns a
 // note, or "" when there was nothing to do.
 function smoothHalos(v, original, record) {
    if (record.w != original.w || record.h != original.h)
@@ -55,8 +55,11 @@ function smoothHalos(v, original, record) {
    if (!out.length) return "";
    var image = channels(v.image), grain = hlGrain(1);
    out.forEach(function (m) { hlSmooth(image, m, out, grain); });
+   var most = 0;
+   out.forEach(function (m) { hlLevel(image, m).forEach(function (q) { most = Math.max(most, Math.abs(q)); }); });
    putChannels(v, image.data, "Smooth the speckles where halos were removed", { halos: out.length });
-   return "smoothed the speckles where " + (out.length > 1 ? out.length + " halos were" : "a halo was") + " removed";
+   return "smoothed the speckles where " + (out.length > 1 ? out.length + " halos were" : "a halo was") + " removed, and evened out what was left of " + (out.length > 1 ? "their circles" : "its circle") +
+          " (by " + (1e6 * most).toFixed(1) + " millionths at most)";
 }
 
 PROCESSES["star-removal"] = {

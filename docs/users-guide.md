@@ -276,10 +276,12 @@ a broadband one. Skip it if you want this image's own bright stars.
    is more than twice the noise above that at 520 pixels, falls off steeply in between, and is much the same
    all around. Nebula usually fails the last two.
 2. **Measure each halo**: its center, which can be some pixels away from the star; how far out it reaches, up
-   to 600 pixels; and how large the star's own core is. The brightness at each distance is measured in each channel, on the
+   to 600 pixels; and how large the star's own core is. The halo ends where
+   the light stops falling. The brightness at each distance is measured in each channel, on the
    darker part of each piece of a ring, so that other stars don't count, even bright ones beside the halo. A halo
    is never taken to be brighter further out than closer in, and its shape changes only little by little with
-   distance, so that stars beside it don't bend it towards them.
+   distance, so that stars beside it don't bend it towards them. Near an edge or a corner, the part of each ring
+   that is inside the image is used; where that is less than half of it, the halo is taken to be round.
 3. **Subtract it.** Halos that overlap are measured three times, each with the others taken out.
 4. **Check the fit.** If what is left is too uneven, that halo is put back and left as it was, with a warning.
 5. **Fill in the core**, 30 to 120 pixels in radius, from the ring just outside it, with grain like the sky's.
@@ -294,7 +296,7 @@ the speckles, once noise reduction is done.
 
 | Setting | Default | When to change it |
 |---|---|---|
-| Only the stars at | empty: found by pyx | To add a fainter halo or leave a star alone. Copy the list from an earlier report and change it: `2391,979; 1150,4138`. Each place must be within 30 pixels of its star. |
+| Only the stars at | empty: found by pyx | To add a fainter halo or leave a star alone. Copy the list from an earlier report and change it: `2391,979; 1150,4138`. Each place must be within 30 pixels of its star. A star in a corner is only treated when you give its place. |
 | Report only | off | To see which stars it would take, and the levels, without changing the project. Do this first on a new image. |
 
 **Limits.** The limits were set on one image. Nebula finer than the speckles is lost close to the star, and
@@ -449,6 +451,10 @@ weaker with size, so whatever doesn't, at 8 pixels and up, is taken for nebula a
 as mottling. Larger shapes are not made up, so the place can look a little plainer than what is around it. In those places
 the starless and the stars image no longer add up to the original exactly.
 
+It also evens out faint circles left where a halo was. It compares each ring with the sky outside the halo,
+and corrects only what about two thirds of the way round has in common, by at most 10% of the sky level.
+Nebula on one side stays as it is. A real round patch of nebula centered on the star would be evened out too.
+
 Pyx then looks at the 60 brightest stars for a glow left behind in the starless image. It reports those
 where it is more than 5% of the sky level, with the positions of the three strongest. Touch these up by hand.
 
@@ -458,7 +464,7 @@ where it is more than 5% of the sky level, with the positions of the three stron
 |---|---|---|
 | Replace the image with its starless version | off | On to keep one image with one history, instead of adding `IMAGE_starless`. The image with its stars is still in its history. |
 | Make an image of the stars alone too | on | Off when you don't want the stars back. |
-| Smooth the speckles where halos were removed | on | Off to keep the speckles and treat them yourself. It does nothing on images that Halo removal hasn't changed, or that are stretched. |
+| Smooth the speckles where halos were removed | on | Off to keep the speckles and faint circles and treat them yourself. It does nothing on images that Halo removal hasn't changed, or that are stretched. |
 
 **What it changes.** Normally your image stays as it is, and `IMAGE_starless` and `IMAGE_stars` are added. They
 have its star solution, header data and screen stretch, but not its history. With *Replace*, the image itself
