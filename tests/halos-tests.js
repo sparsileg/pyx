@@ -3,7 +3,7 @@
 const fs = require("fs"), path = require("path");
 const load = f => fs.readFileSync(path.join(__dirname, "../pjsr", f), "utf8");
 const H = new Function(["ha-removal.js", "sharpen.js", "halos.js"].map(load).join("\n") +
-  "; return { haLevel, hlFind, hlStar, hlRemove, hlRecord, hlIsOut, hlSmooth, hlGrain, hlGrainOf, hlGrainLike };")();
+  "; return { haLevel, hlFind, hlStar, hlRemove, hlRecord, hlIsOut, hlShare, hlSmooth, hlGrain, hlGrainOf, hlGrainLike };")();
 
 const W = 1700, HT = 1300, SKY = 1e-3, NOISE = 1e-5, GRADIENT = 6e-5;
 const HALO = { x: 700, y: 640, cx: 704, cy: 637 };
@@ -94,6 +94,43 @@ H.hlSmooth(rough, record.halos[0], record.halos, H.hlGrain(1));
 const is = over(rough.data[0], 80, 160);
 check("the speckles are smoothed, the level kept", is.spread < 0.4 * was.spread && Math.abs(is.level - was.level) < 6e-6, [was, is]);
 check("smoothing leaves the rest alone", corner.every((v, p) => v == rough.data[0][p]));
+
+// Two bright stars beside each other on one of the halo's rings are not taken for halo: no dark ring is left.
+const beside = image();
+for (const t of [0.5, 0.95]) {
+  const x0 = Math.round(HALO.cx + 120 * Math.cos(t)), y0 = Math.round(HALO.cy + 120 * Math.sin(t));
+  for (let y = y0 - 70; y <= y0 + 70; ++y)
+    for (let x = x0 - 70; x <= x0 + 70; ++x) {
+      const d = Math.hypot(x - x0, y - y0);
+      beside.data[0][y * W + x] = Math.min(1, beside.data[0][y * W + x] + 0.5 * Math.exp(-d * d / 50) + 1.5e-3 * Math.exp(-d / 14));
+    }
+}
+const besideBefore = beside.data[0].slice();
+H.hlRemove(beside, [{ x: HALO.x, y: HALO.y }], [NOISE]);
+// what was taken out over the halo's own light, in the directions where it is most
+const tooMuch = [80, 100, 120, 140, 160].map(r => {
+  const v = [];
+  for (let t = 0; t < 2 * Math.PI; t += 0.1) {
+    const x = Math.round(HALO.cx + r * Math.cos(t)), y = Math.round(HALO.cy + r * Math.sin(t)), i = y * W + x;
+    v.push(besideBefore[i] - beside.data[0][i] - 1e-3 * Math.exp(-Math.hypot(x - HALO.cx, y - HALO.cy) / 60));
+  }
+  return Math.max(...v);
+});
+check("bright stars on a ring leave no dark ring, nor a dark arc beside them", tooMuch.every(v => v < 4e-5), tooMuch);
+
+// Where halos were: strong near the star, nothing beyond their reach, and in any one channel is enough.
+const share = H.hlShare(W, HT, record.halos, RN), at = (x, y) => share[Math.round(y) * W + Math.round(x)], h0 = record.halos[0];
+check("the share of a halo's light", at(h0.cx + 60, h0.cy) > 0.95 && at(h0.cx + h0.outer * 0.9, h0.cy) < 0.5 && at(20, 20) === 0,
+  [at(h0.cx + 60, h0.cy), at(h0.cx + h0.outer * 0.9, h0.cy)]);
+
+// Soft nebula shapes around a halo are not copied into it as mottling: with them counted as grain, this is 3e-5.
+const wavy = image({ speckle: 0.2 }), wavyNoise = noise(wavy);
+for (let y = 0; y < HT; ++y) for (let x = 0; x < W; ++x)
+  if (Math.hypot(x - HALO.cx, y - HALO.cy) > 250) wavy.data[0][y * W + x] += 4e-5 * Math.sin(x / 7) * Math.sin(y / 7);
+const wd = H.hlRemove(wavy, [{ x: HALO.x, y: HALO.y }], wavyNoise).done;
+H.hlSmooth(wavy, wd[0], wd, H.hlGrain(1));
+const lumps = over(wavy.data[0], 80, 160).spread;
+check("no mottling made up from nebula", lumps < 2e-5, lumps);
 
 // Grain in clumps, much of it shared by the first two channels: what is made to be like it measures the same.
 const S = 400, all = Array.from({ length: S * S }, (q, i) => i), white = H.hlGrain(5);

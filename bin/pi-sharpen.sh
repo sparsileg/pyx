@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pi-sharpen.sh — sharpen images in the PixInsight project with BlurXTerminator, with the settings
 # found to suit each image: it tries them on copies of the image in memory, measures each result, and
-# runs BlurXTerminator once on the image VIEW with the best.
+# runs BlurXTerminator on the image VIEW with the best.
 #
 # Usage: pi-sharpen.sh [options] VIEW...
 #   VIEW...                the images' identifiers in the project, as in PixInsight's view list
@@ -27,6 +27,10 @@
 # Run it on the linear image with its stars in, after pi-mgc.sh and pi-halos.sh and before noise reduction, star removal
 # and the stretch. It stops on an image that looks stretched, or that BlurXTerminator has
 # sharpened already (correct only doesn't count). It does the same whatever the filter.
+#
+# Where pi-halos.sh took halos out, the nebula is left unsharpened: BlurXTerminator would dig dark rings into the
+# speckles there. Those places come from a second run without Sharpen Nonstellar. Crop the image after
+# this, not between the two: then the places are no longer known, and it warns you.
 #
 # The project is the one chosen at the top of pyx's page (PI_PROJECT; see config.example). A hidden
 # PixInsight loads it and runs the trials, which leave nothing in the image's history. PixInsight can

@@ -24,6 +24,8 @@ var HL_SKY = 1.28;            // the sky is measured from its end to this many t
 var HL_BLOCK = 24;            // in blocks of this size
 var HL_SECTORS = 16;
 var HL_LOW = 0.42;            // the part of a sector's pixels taken to be free of stars
+var HL_DARK = 0.35;           // the part of a ring's sectors sure to be free of bright stars
+var HL_BEND = 0.02;           // a halo's shape grows less round by at most this from one ring to the next
 var HL_CORE = [30, 120];      // the smallest and largest star core
 var HL_CORE_LIGHT = 60;       // the core ends where the light is less than this many times the noise,
 var HL_CORE_UNEVEN = 12;      // and differs less than this many times it around the circle
@@ -217,6 +219,22 @@ function hlHarmonics(dx, dy, d) {
    return [1, c, s, c * c - s * s, 2 * c * s];
 }
 
+// Fit the values of a ring's sectors, leaving out those that other light stands on: { fit, e: what is left, use }.
+// It starts from the darker sectors, and counts a sector less the brighter it is: bright stars on the ring would
+// otherwise pull the fit up for good.
+function hlFitRing(rows, values, damp) {
+   var fit, e, dark = hlQuantile(values, HL_DARK);
+   var s = 1.48 * hlQuantile(values.map(function (v) { return Math.abs(v - dark); }), HL_DARK) + 1e-9;
+   var use = values.map(function (v) { v = Math.abs(v - dark) / s; return v > 2.5 ? 0.125 / (v * v) : 1; });
+   for (var it = 0; it < 12; ++it) {
+      fit = hlFit(rows, values, use, damp);
+      e = values.map(function (v, k) { return v - hlDot(fit, rows[k]); });
+      s = 1.48 * hlQuantile(e.map(Math.abs), 0.5) + 1e-9;
+      use = e.map(function (v) { v = Math.abs(v) / s; return v > 2 ? 0.2 / (v * v) : 1 / (1 + v * v / 4); });
+   }
+   return { fit: fit, e: e };
+}
+
 // Fit a halo's light in one channel: { rings, sky, left }: for each ring its level and harmonics; the plane
 // of the sky; and how uneven it leaves the rings, as a part of the halo.
 function hlFitChannel(a, w, h, m, noise) {
@@ -252,26 +270,32 @@ function hlFitChannel(a, w, h, m, noise) {
       }
    var circle = [];
    for (k = 0; k < HL_SECTORS; ++k) circle.push(hlHarmonics(Math.cos(2 * Math.PI * k / HL_SECTORS), Math.sin(2 * Math.PI * k / HL_SECTORS), 1));
-   var raw = [], left = [];
+   var raw = [], left = [], shape = null;
    for (i = 0; i < count; ++i) {
-      var sectors = [], use = [], from = [];
+      var sectors = [], from = [];
       for (k = 0; k < HL_SECTORS; ++k) {
          var bin = bins[i * HL_SECTORS + k];
          if (!bin.length) continue;
-         sectors.push(hlQuantile(bin, HL_LOW)); from.push(circle[k]); use.push(1);
+         sectors.push(hlQuantile(bin, HL_LOW)); from.push(circle[k]);
       }
       if (sectors.length < HL_SECTORS / 2) { raw.push(null); continue; }
-      var fit;
-      for (it = 0; it < 12; ++it) {
-         fit = hlFit(from, sectors, use, 0.15);
-         e = sectors.map(function (v, k) { return v - hlDot(fit, from[k]); });
-         s = 1.48 * hlQuantile(e.map(Math.abs), 0.5) + 1e-9;
-         use = e.map(function (v) { return Math.abs(v / s) > 2 ? 0.05 : 1 / (1 + v * v / s / s / 4); });
+      var free = hlFitRing(from, sectors, 0.15), fit = free.fit;
+      // The shape of the ring, as parts of its level, follows that of the one inside it: where the halo is faint,
+      // stars beside it would bend it towards them. Then its level again, with that shape.
+      var bent = fit.map(function (v, k) {
+         v = k ? v / Math.max(1e-7, Math.abs(fit[0])) : 1;
+         var most = k && shape ? Math.abs(shape[k]) + HL_BEND : 0.5;
+         return k ? Math.max(-most, Math.min(most, v)) : 1;
+      });
+      if (shape && bent.some(function (v, k) { return k && Math.abs(v - fit[k] / Math.max(1e-7, Math.abs(fit[0]))) > 1e-9; })) {
+         var level = hlFitRing(from.map(function (b) { return [hlDot(bent, b)]; }), sectors, 0).fit[0];
+         fit = bent.map(function (v) { return v * level; });
       }
+      shape = bent;
       raw.push(fit);
       var radius = HL_RING0 * Math.pow(HL_STEP, i);
       if (radius > m.core + HL_EDGE && radius < R / 2)
-         left.push((hlQuantile(e, 0.75) - hlQuantile(e, 0.25)) / Math.max(fit[0], 2 * noise));
+         left.push((hlQuantile(free.e, 0.75) - hlQuantile(free.e, 0.25)) / Math.max(free.fit[0], 2 * noise));
    }
 
    // Smooth from ring to ring, never brighter farther out, and down to nothing at the end.
@@ -291,9 +315,12 @@ function hlFitChannel(a, w, h, m, noise) {
       var level = Math.exp(sum[0] / n) * t * t * (3 - 2 * t);
       rings.push([level].concat(sum.slice(1).map(function (v) { return Math.max(-0.5, Math.min(0.5, v / n)) * level; })));
    }
-   for (i = count - 1; i >= 0; --i) {   // a ring outside the image is as the next one
+   for (i = count - 1; i >= 0; --i)   // a ring outside the image is as the next one
       if (!rings[i]) rings[i] = (rings[i + 1] || [0, 0, 0, 0, 0]).slice();
-      if (i < count - 1 && rings[i][0] < rings[i + 1][0]) rings[i][0] = rings[i + 1][0];
+   // From the inside out: a ring brighter than the one inside it has other light in it, and is lowered.
+   for (i = 1; i < count; ++i) {
+      var part = rings[i][0] > rings[i - 1][0] ? rings[i - 1][0] / rings[i][0] : 1;
+      if (part < 1) rings[i] = rings[i].map(function (v) { return v * part; });
    }
    return { rings: rings, sky: sky[0], left: left.length ? hlQuantile(left, 0.5) : Infinity };
 }
@@ -410,6 +437,22 @@ function hlIsOut(image, m, noise) {
    });
 }
 
+// Where the light of the halos taken out was, and how strongly: for each pixel, from 0 to 1, near 1 where that
+// light was well above the noise in any channel. There the image has speckles, and no fine detail to be had.
+function hlShare(w, h, halos, noise) {
+   var out = new Float32Array(w * h);
+   halos.forEach(function (m) {
+      for (var y = Math.max(0, Math.round(m.cy - m.outer)); y < Math.min(h, m.cy + m.outer); ++y)
+         for (var x = Math.max(0, Math.round(m.cx - m.outer)); x < Math.min(w, m.cx + m.outer); ++x) {
+            for (var q = 0, c = 0; c < noise.length; ++c)
+               q = Math.max(q, hlLight(m.rings[c], m.outer, x - m.cx, y - m.cy) / noise[c]);
+            var p = y * w + x;
+            out[p] = Math.max(out[p], q * q / (q * q + 1));
+         }
+   });
+   return out;
+}
+
 // Split an image into what it has at sizes of about 1, 2, 4, 8 and 16 pixels (starlet wavelets), calling
 // each(size's number, values) for each. The values are used again for the next one.
 var HL_LAYERS = 5;
@@ -497,7 +540,10 @@ function hlGrainLike(like, w, h, grain) {
    return make(w, h, gains);
 }
 
-// The grain of the image around the halo m, but not where another of the halos was.
+// The grain of the image around the halo m, but not where another of the halos was. Grain gets weaker from size to
+// size; what doesn't, at the large ones, is the nebula's own shapes, and made-up ones would show as mottling.
+var HL_GRAIN_FALL = 0.6;      // each size is at most this part of the one before it,
+var HL_GRAIN_LARGE = 3;       // from this one on: about 8 pixels
 function hlGrainAround(image, m, halos) {
    var w = image.w, h = image.h, R = Math.round(HL_AROUND * m.outer);
    var x0 = Math.max(0, Math.round(m.cx) - R), y0 = Math.max(0, Math.round(m.cy) - R);
@@ -509,11 +555,14 @@ function hlGrainAround(image, m, halos) {
          any.push(y * bw + x);
          if (halos.every(function (o) { return o === m || Math.hypot(x0 + x - o.cx, y0 + y - o.cy) > o.outer; })) where.push(y * bw + x);
       }
-   return hlGrainOf(image.data.map(function (a) {
+   var like = hlGrainOf(image.data.map(function (a) {
       var box = new Float32Array(bw * bh);
       for (var y = 0; y < bh; ++y) box.set(a.subarray((y0 + y) * w + x0, (y0 + y) * w + x0 + bw), y * bw);
       return box;
    }), bw, bh, where.length > 3000 ? where : any);
+   for (var j = HL_GRAIN_LARGE; j < like.length; ++j)
+      like[j].sigma = like[j].sigma.map(function (s, c) { return Math.min(s, HL_GRAIN_FALL * like[j - 1].sigma[c]); });
+   return like;
 }
 
 // Smooth the speckles left where the halo m, one of halos, was, in the image without its stars, changing its data. A halo's light

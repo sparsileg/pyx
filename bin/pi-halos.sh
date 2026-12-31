@@ -22,8 +22,8 @@
 # such as the broadband one, when you put the stars back. It stops on an image that looks stretched, or whose
 # stars have been taken out.
 #
-# Where a halo was, streaks and speckles stay. pi-stars.sh smooths them in the starless image, after
-# noise reduction.
+# Where a halo was, streaks and speckles stay. pi-sharpen.sh leaves the nebula alone there, and pi-stars.sh smooths
+# them in the starless image, after noise reduction.
 #
 # It prints the stars it took, as a list for --at: to leave one out or to add one, run it again on the
 # image as it was with that list changed. A halo that can't be told from the nebula around it is left as it is.

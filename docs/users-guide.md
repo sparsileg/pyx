@@ -277,7 +277,9 @@ a broadband one. Skip it if you want this image's own bright stars.
    all around. Nebula usually fails the last two.
 2. **Measure each halo**: its center, which can be some pixels away from the star; how far out it reaches, up
    to 600 pixels; and how large the star's own core is. The brightness at each distance is measured in each channel, on the
-   darker part of each piece of a ring, so that other stars don't count.
+   darker part of each piece of a ring, so that other stars don't count, even bright ones beside the halo. A halo
+   is never taken to be brighter further out than closer in, and its shape changes only little by little with
+   distance, so that stars beside it don't bend it towards them.
 3. **Subtract it.** Halos that overlap are measured three times, each with the others taken out.
 4. **Check the fit.** If what is left is too uneven, that halo is put back and left as it was, with a warning.
 5. **Fill in the core**, 30 to 120 pixels in radius, from the ring just outside it, with grain like the sky's.
@@ -285,7 +287,8 @@ a broadband one. Skip it if you want this image's own bright stars.
 Pyx reports each star with the levels before, after and in the sky around, and a list of the stars it chose.
 
 A halo also brings noise, which subtracting can't remove. Streaks and speckles therefore stay
-where it was. [Star removal](#star-removal) smooths them, once noise reduction is done.
+where it was. [Sharpening](#sharpening) leaves the nebula alone there, and [Star removal](#star-removal) smooths
+the speckles, once noise reduction is done.
 
 **Settings**
 
@@ -337,6 +340,12 @@ The search goes in this order:
 **A trial is rejected** when it makes a new dark ring deeper than 1.5 times the sky noise, or raises the
 sky noise by more than 5%. A ring that deep is about where it begins to show
 after stretching. If nothing passes, the image is left alone.
+
+**Where halos were removed.** BlurXTerminator takes the speckles that [Halo removal](#halo-removal) leaves for
+nebula, and digs dark rings and smudges into them. So pyx runs it a second time, with *Sharpen Nonstellar* at 0,
+and uses that result where the removed halo was brighter than the noise, blending into the first one further
+out. Stars are sharpened the same everywhere. The report says when this was done. If you crop or resize the image between the
+two steps, pyx no longer knows where the halos were; it sharpens the nebula everywhere and warns you.
 
 BlurXTerminator normally measures the blur itself, in tiles of 512 pixels. If any tile has fewer than
 three usable stars, pyx gives it the star size measured over the whole image instead.
@@ -435,8 +444,9 @@ The job says which applies. After you have stretched a linear pair, use the seco
 If Halo removal has worked on the image, pyx then smooths the speckles it left, in the starless image
 only. It measures how strong they are, and replaces each place by an average of what is around it, the
 more so the stronger the halo was there. It then adds grain that matches the image around the halo: as
-strong at each size from 1 to 16 pixels, in each channel, and as much shared between the channels. Larger
-shapes are not made up, so the place can look a little plainer than what is around it. In those places
+strong at each size from 1 to 16 pixels, in each channel, and as much shared between the channels. Grain gets
+weaker with size, so whatever doesn't, at 8 pixels and up, is taken for nebula and not copied: it would show
+as mottling. Larger shapes are not made up, so the place can look a little plainer than what is around it. In those places
 the starless and the stars image no longer add up to the original exactly.
 
 Pyx then looks at the 60 brightest stars for a glow left behind in the starless image. It reports those
