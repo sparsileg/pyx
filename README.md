@@ -162,8 +162,9 @@ that looks the same: `G - (R - med(R))*weight`, and the same for blue. It measur
 the image itself, which must be linear, in many small areas of nebula, and prints them with how far
 the areas agree. It then picks how much of each to apply, for green and blue apart: from 100% down
 to 60% in steps of 5, the most that leaves no dark hole in bright nebula. It prints its choice and
-the dark spots it ignored: those in faint nebula, and bright red stars. If 60% still leaves a hole
-it applies that and warns. PixelMath applies the result, so the image's history has the formula. Where OIII
+the dark spots in faint nebula that it ignored. If 60% still leaves a hole
+it applies that and warns. A star so red that this would leave it darker than the sky keeps its own
+light: around it, `R` counts only up to the level of the nebula there. PixelMath applies the result, so the image's history has the formula. Where OIII
 follows the Ha everywhere, the two can't be told apart and the weights come out high;
 `--ha-strength 90` applies 90% of both instead of choosing. Without a clear answer it stops and the project stays as it
 was. Run it before SPFC, not after: it changes the stars' colours, which SPFC measures.

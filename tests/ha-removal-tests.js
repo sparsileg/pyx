@@ -1,8 +1,8 @@
 // ha-removal-tests.js — pjsr/ha-removal.js on images made here, whose weights are known:
 //   node tests/ha-removal-tests.js
 const fs = require("fs"), path = require("path");
-const { haWeights, haStrength } = new Function(fs.readFileSync(path.join(__dirname, "../pjsr/ha-removal.js"), "utf8")
-  + "; return { haWeights, haStrength };")();
+const { haWeights, haStrength, haRedStars } = new Function(fs.readFileSync(path.join(__dirname, "../pjsr/ha-removal.js"), "utf8")
+  + "; return { haWeights, haStrength, haRedStars };")();
 
 // Clouds of Ha, of which 0.4 reaches green and 0.2 blue, fainter OIII clouds elsewhere, stars,
 // noise and a gradient. oiiiInHa: OIII that follows the Ha, as a part of it.
@@ -72,4 +72,25 @@ strength("all of a weight that fits", () => {}, s => s.strength == 100 && !s.hol
 strength("less where it makes a hole", cloud(180, 180, 15, 3e-3, 0.34), s => s.strength >= 75 && s.strength <= 90 && !s.holes);
 strength("never under the least", cloud(180, 180, 15, 3e-3, 0.1), s => s.strength == 60 && s.holes > 0);
 strength("a red star is ignored", cloud(180, 180, 1.5, 0.02, 0), s => s.strength == 100 && s.stars == 1);
+
+// Stars whose own red would leave green dark, and none that wouldn't.
+function redStars(name, extra, ok) {
+  const [R, G, B, w, h] = image({ oiii: 0 });
+  extra(R, G, w);
+  const stars = haRedStars(R, [{ data: G, applied: 0.4 }], w, h);
+  const sky = Array.from(R).sort((a, b) => a - b)[R.length >> 1], sum = Array.from(G).sort((a, b) => a - b)[G.length >> 1];
+  let low = Infinity;   // the darkest green left within 12 pixels of the made star
+  for (let y = 168; y <= 192; ++y)
+    for (let x = 168; x <= 192; ++x) {
+      const p = y * w + x, near = stars.filter(s => Math.hypot(x - s.x, y - s.y) < s.radius).map(s => s.level);
+      low = Math.min(low, G[p] - 0.4 * (Math.min(R[p], ...near) - sky));
+    }
+  check(name, ok(stars, low - sum), JSON.stringify([stars, low - sum]));
+}
+const at = s => Math.hypot(s.x - 180, s.y - 180) < 2;
+redStars("no red stars among white ones", () => {}, s => !s.length);
+redStars("a red star keeps its light", cloud(180, 180, 2, 0.05, 0.05), (s, low) => s.length == 1 && at(s[0]) && low > -1e-4);
+redStars("a red star in bright nebula", (R, G, w) => { cloud(180, 180, 25, 1e-3, 0.4)(R, G, w); cloud(180, 180, 2, 0.05, 0.05)(R, G, w); },
+         (s, low) => s.length == 1 && at(s[0]) && low > -1e-4);
+redStars("a wide dark patch is no star", cloud(180, 180, 25, 3e-3, 0.1), s => !s.length);
 process.exit(failed);

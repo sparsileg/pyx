@@ -46,32 +46,43 @@ function reduced(image) {
 }
 
 // Take the Ha out of green and blue, with the weights, and unless given how much of them
-// to apply, measured on the image (ha-removal.js).
+// to apply, measured on the image (ha-removal.js). Around a bright red star, red counts only up
+// to the level around it, so the star's own light stays and it doesn't turn into a dark hole.
 function removeHa(w, target, settings) {
    var v = w.mainView, image = v.image;
    if (image.numberOfNominalChannels != 3) throw new Error("not a colour image");
    requireLinear(image);
    var r = reduced(image);
    var found = haWeights(r.data[0], r.data[1], r.data[2], r.w, r.h);
-   function expression(c, data) {
+   function measure(c, data) {
       if (settings.haStrength) c.strength = settings.haStrength;
       else {
          c.chosen = haStrength(r.data[0], data, c.weight, r.w, r.h);
          c.strength = c.chosen.strength;
       }
       c.applied = Math.round(c.weight * c.strength * 10) / 1000;
-      return "$T - ($T[0] - med($T[0]))*" + c.applied.toFixed(3);
    }
+   measure(found.green, r.data[1]);
+   measure(found.blue, r.data[2]);
+   var all = channels(image);
+   var stars = haRedStars(all.data[0], [{ data: all.data[1], applied: found.green.applied },
+                                        { data: all.data[2], applied: found.blue.applied }], all.w, all.h);
+   var red = "$T[0]";
+   if (stars.length)
+      red = "min($T[0], " + stars.map(function (s) {
+         return "iif(rdist(" + s.x + "," + s.y + ") < " + s.radius + ", " + s.level.toFixed(7) + ", 1)";
+      }).join(", ") + ")";
+   function expression(c) { return "$T - (" + red + " - med($T[0]))*" + c.applied.toFixed(3); }
    var P = new PixelMath;
    P.expression = "$T";
-   P.expression1 = expression(found.green, r.data[1]);
-   P.expression2 = expression(found.blue, r.data[2]);
+   P.expression1 = expression(found.green);
+   P.expression2 = expression(found.blue);
    P.useSingleExpression = false;
    P.createNewImage = false;
    P.rescale = false;
    P.truncate = true;
    if (!P.executeOn(v)) throw new Error("PixelMath failed");
-   return { ha: found };
+   return { ha: found, redStars: stars.length };
 }
 
 function calibrateFlux(w, target, settings) {

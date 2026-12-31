@@ -61,8 +61,9 @@
 # nebula, and says how far they agree. Where OIII follows the Ha everywhere it can't tell them
 # apart, and the weights come out high. Without a clear answer it stops, with the project as it was.
 # It then applies as much of each weight, from 100% down to 60% in steps of 5, as leaves no dark
-# hole in bright nebula, and says what it chose and which dark spots it ignored: small ones in
-# faint nebula, and bright red stars.
+# hole in bright nebula, and says what it chose and which small dark spots in faint nebula it
+# ignored. A star so red that this would leave it darker than the sky keeps its own light: around
+# it, only the Ha of the nebula there is taken out.
 #
 # Exit codes: 0 ok, 1 usage/environment error, 2 the project has no such image, 3 it failed (the project is
 # left as it was), 4 it failed on some images, and the project is saved with the others done.

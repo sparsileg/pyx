@@ -134,7 +134,7 @@ function haWeights(R, G, B, w, h) {
 // rest, all of the weight takes too much out of it and leaves a dark hole; less of the weight
 // leaves some Ha everywhere. So it is the most, in steps, that leaves no hole in bright nebula.
 // Holes elsewhere are left, and counted: in faint nebula a step changes less than the noise, and
-// a bright red star that is saturated goes dark whatever the weight.
+// a bright red star goes dark whatever the weight, so haRedStars sees to those.
 var HA_STEP = 5, HA_LEAST = 60;   // percent
 var HA_CELL = 4;             // the size of a cell, in the reduced image's pixels
 var HA_HOLE = 3;             // a hole: cells this many times the noise under the sky...
@@ -215,4 +215,76 @@ function haStrength(R, C, weight, w, h) {
       });
       if (!found.holes || s <= HA_LEAST) return found;
    }
+}
+
+// The bright red stars, from the whole image. A star's light is not the nebula's Ha: where a star is
+// so red that taking out its red would leave green or blue darker than the sky, only the Ha of the
+// nebula around it is taken out there. channels: [{ data, applied }] for green and blue. Returns
+// [{ x, y, radius, level }]: inside the radius, red counts up to the level, its brightness around.
+var HA_RED_DARK = 5;         // too red: this many times the noise under the sky...
+var HA_RED_PIXELS = 3;       // ...in this many pixels side by side
+var HA_RED_PEAK = 3;         // and a peak this many times as bright as what is around the patch
+var HA_RED_SPREAD = 32;      // a dark patch wider than this is no star
+var HA_RED_RADIUS = 64;      // the largest radius
+
+// The median and the noise of a whole image, from a part of its pixels; the noise from the
+// differences between pixels three apart, which leave out the nebula.
+function haLevel(C, w) {
+   var step = Math.max(1, Math.floor(C.length / 500000)), v = [], d = [];
+   for (var p = 0; p + 3 < C.length; p += step) {
+      v.push(C[p]);
+      if (p % w < w - 3) d.push(Math.abs(C[p + 3] - C[p]));
+   }
+   return { median: haQuantile(v, 0.5), noise: 1.4826 * haQuantile(d, 0.5) / Math.SQRT2 };
+}
+
+function haRedStars(R, channels, w, h) {
+   var skyR = haLevel(R, w).median, dark = new Uint8Array(w * h);
+   channels.forEach(function (c) {
+      var sky = haLevel(c.data, w), limit = HA_RED_DARK * sky.noise, C = c.data;
+      c.noise = sky.noise;
+      for (var p = 0; p < dark.length; ++p) {
+         var out = c.applied * (R[p] - skyR);
+         // dark now, not before, and by more than the noise from what is taken out
+         if (out > limit && C[p] - out < sky.median - limit && C[p] >= sky.median - limit) dark[p] = 1;
+      }
+   });
+
+   // R in the ring from r to r + 2 pixels around a star
+   function ring(s, r) {
+      var v = [];
+      for (var y = Math.max(0, s.y - r - 2); y <= Math.min(h - 1, s.y + r + 2); ++y)
+         for (var x = Math.max(0, s.x - r - 2); x <= Math.min(w - 1, s.x + r + 2); ++x) {
+            var d = Math.sqrt((x - s.x) * (x - s.x) + (y - s.y) * (y - s.y));
+            if (d >= r && d < r + 2) v.push(R[y * w + x]);
+         }
+      return v;
+   }
+
+   var stars = [];
+   haGroups(dark, w, h).sort(function (a, b) { return b.length - a.length; }).forEach(function (group) {
+      if (group.length < HA_RED_PIXELS) return;
+      // The star's brightest pixel: a saturated core may not be dark itself, so look in the whole box.
+      var x0 = w, x1 = 0, y0 = h, y1 = 0;
+      group.forEach(function (p) {
+         var x = p % w, y = Math.floor(p / w);
+         x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      });
+      if (x1 - x0 >= HA_RED_SPREAD || y1 - y0 >= HA_RED_SPREAD) return;
+      var s = { x: x0, y: y0 };
+      for (var y = y0; y <= y1; ++y)
+         for (var x = x0; x <= x1; ++x)
+            if (R[y * w + x] > R[s.y * w + s.x]) s = { x: x, y: y };
+      if (stars.some(function (t) { return Math.hypot(t.x - s.x, t.y - s.y) < t.radius; })) return;
+      var around = haQuantile(ring(s, Math.max(x1 - s.x, s.x - x0, y1 - s.y, s.y - y0) + 2), 0.5);
+      if (R[s.y * w + s.x] - skyR < HA_RED_PEAK * Math.max(0, around - skyR)) return;
+      // Out to where the star's own red no longer falls off by what would show in green or blue.
+      for (s.radius = 3; s.radius < HA_RED_RADIUS; ++s.radius) {
+         var more = haQuantile(ring(s, s.radius), 0.5) - haQuantile(ring(s, s.radius + 4), 0.5);
+         if (channels.every(function (c) { return c.applied * more < c.noise; })) break;
+      }
+      s.level = haQuantile(ring(s, s.radius), 0.9);   // not the median: half the ring is brighter than that
+      stars.push(s);
+   });
+   return stars;
 }

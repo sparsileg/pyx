@@ -426,20 +426,19 @@ def report_step(s):
             print(f"      {c['strength']:.0f}% is " + ("all of it: it leaves no dark hole in bright nebula"
                   if c["strength"] == 100 else "the least pyx applies" if chosen["holes"] else
                   "the most that leaves no dark hole in bright nebula"))
-            left = []
             if chosen["spots"]:
-                left.append(f"{chosen['spots']} dark spot{'s' * (chosen['spots'] > 1)} in faint nebula, "
-                            f"{100 * chosen['area']:.2f}% of the image")
-            if chosen["stars"]:
-                left.append(f"{chosen['stars']} bright red star{'s' * (chosen['stars'] > 1)} gone dark")
-            if left:
-                print("      ignored: " + "; ".join(left))
+                print(f"      ignored: {chosen['spots']} dark spot{'s' * (chosen['spots'] > 1)} in faint nebula, "
+                      f"{100 * chosen['area']:.2f}% of the image")
             if chosen["holes"]:
                 print(f"    warning: {name} still has {chosen['holes']} dark hole{'s' * (chosen['holes'] > 1)} in "
                       "bright nebula; look at it, and give a lower strength if it shows", file=sys.stderr)
         if c["wide"]:
             print(f"    warning: {name}'s weights differ a lot over the image (OIII along with the Ha, or uneven "
                   "dust), so no single one is right for all of it", file=sys.stderr)
+    if s.get("redStars"):
+        n = s["redStars"]
+        print(f"    {n} bright red star{'s' * (n > 1)} kept {'their' if n > 1 else 'its'} own light: only the Ha of the "
+              "nebula around was taken out there")
     if s.get("sharpen"):
         c = s["sharpen"]
         if c["trials"]:
