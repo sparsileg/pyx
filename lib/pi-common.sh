@@ -180,7 +180,7 @@ print(len(j["add"]), "false" if not j["add"] and all(s["settings"].get("reportOn
     printf 'run "%s"\n' "$job"
     [[ $saves == false ]] || printf 'project save "%s"\n' "$new"; } >"$dir/project.scp"
   if ! pis_run_pjsr "$dir/project.scp" "$result" "$timeout" "" "$dir/project.log" "$dir/project-progress"; then
-    project_error="PixInsight gave no result"
+    project_error=${pis_run_error:-PixInsight gave no result}
   elif ! python3 -I "$PIS_ROOT/lib/batch.py" report "$result"; then
     project_error=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("error"))' "$result")
   else
@@ -274,8 +274,10 @@ pis_process() {
     ((code != 1 && code != 130)) || pis_stack_refused "$tmp/job.json" "$code"
     read -r copies todo < <(batch stacked "$tmp/job.json" "$tmp/stacked.json" "$tmp/stacked.outcome")
     if ((todo == 0)); then
+      missing="WBPP gave no master to work on"
+      [[ ! -s $tmp/job.json.error ]] || missing="Not stacked: $(<"$tmp/job.json.error")"
       echo "error: nothing to add to the project, which is as it was" >&2
-      pis_result bad "WBPP gave no master to work on; the project is as it was"
+      pis_result bad "$missing; the project is as it was"
       exit 3
     fi
     # That took a while, and the project may have changed.
@@ -424,9 +426,38 @@ pis_watch_progress() {
   done
 }
 
+# pis_stopped CODE SINCE TIMEOUT_S — why a hidden PixInsight that gave no result ended, from its exit
+# code; nothing when it ended by itself. SINCE: when it was started, in seconds since 1970.
+pis_stopped() {
+  case $1 in
+    124) echo "PixInsight was still working after ${3} s, the time limit, and was stopped"; return ;;
+    137 | 143) ;;
+    *) return 0 ;;
+  esac
+  # earlyoom and the kernel both say in the journal which program they stopped.
+  if journalctl -q -o cat --since "@$2" 2>/dev/null \
+      | grep -E 'sending SIG(TERM|KILL) to process .*PixInsight|Out of memory: Killed process .*PixInsight' >/dev/null; then
+    echo "the computer ran out of memory, and PixInsight was stopped to free some"
+  else
+    echo "PixInsight was stopped from outside, perhaps because the computer ran out of memory"
+  fi
+}
+
+# Tell of swap files that a stopped PixInsight left in the temporary folder, when that is in memory.
+pis_swap_note() {
+  local dir=${TMPDIR:-/tmp} n bytes
+  [[ $(stat -f -c %T "$dir" 2>/dev/null) == tmpfs ]] || return 0
+  read -r n bytes < <(find "$dir" -maxdepth 1 -type f -user "$(id -u)" -name '~PI~*.swp' -printf '%s\n' 2>/dev/null \
+    | awk '{s += $1} END {printf "%d %.0f\n", NR, s}')
+  ((bytes >= 200000000)) || return 0
+  echo "warning: $n PixInsight swap file(s) in $dir take up $(numfmt --to=si --suffix=B "$bytes") of memory. If no PixInsight" \
+       "is open, they are left over from one that was stopped, and can be deleted: $dir/~PI~*.swp" >&2
+}
+
 # Run a PJSR script and wait for the JSON result it writes.
 #   pis_run_pjsr SCRIPT RESULT TIMEOUT_S SLOT LOG [PROGRESS_FILE]
-# SLOT empty = new hidden instance (Qt "offscreen" platform, so that no window appears). Returns 0 when RESULT exists, 3 on timeout or failure.
+# SLOT empty = new hidden instance (Qt "offscreen" platform, so that no window appears). Returns 0 when RESULT exists, 3 on timeout or failure
+# (pis_run_error: why, when PixInsight was stopped).
 pis_run_pjsr() {
   local watcher="" code=0
   if [[ -n ${6:-} ]] && pis_want_progress; then
@@ -447,7 +478,8 @@ pis_run_pjsr() {
 }
 
 pis_run_job() {
-  local js=$1 result=$2 timeout=$3 slot=$4 log=$5 i
+  local js=$1 result=$2 timeout=$3 slot=$4 log=$5 i code=0 since
+  pis_run_error=""
   rm -f "$result"
   if [[ -n $slot ]]; then
     [[ -n ${watcher:-} ]] || echo "Sending job to the open PixInsight (slot $slot); watch its Process Console." >&2
@@ -460,8 +492,11 @@ pis_run_job() {
     return 3
   fi
   [[ -n ${watcher:-} ]] || echo "Running PixInsight headless..." >&2
-  QT_QPA_PLATFORM=offscreen timeout "$timeout" "$PI_EXE" -n --automation-mode --no-startup-scripts -r="$js" --force-exit >"$log" 2>&1 || true
+  since=$(date +%s)
+  QT_QPA_PLATFORM=offscreen timeout "$timeout" "$PI_EXE" -n --automation-mode --no-startup-scripts -r="$js" --force-exit >"$log" 2>&1 || code=$?
   [[ -s $result ]] && return 0
+  pis_run_error=$(pis_stopped "$code" "$since" "$timeout")
+  [[ -z $pis_run_error ]] || { echo "error: $pis_run_error" >&2; return 3; }
   echo "error: PixInsight produced no result; its output:" >&2
   cat "$log" >&2
   return 3

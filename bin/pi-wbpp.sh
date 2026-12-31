@@ -260,6 +260,7 @@ PY
 }
 
 # --- run ----------------------------------------------------------------------
+pis_swap_note
 # A headless WBPP creates its output folder, but its window refuses to run without one.
 [[ $mode == check ]] || mkdir -p "$output" || pis_die "cannot create the output folder: $output"
 if [[ $mode == gui ]]; then
@@ -337,11 +338,19 @@ if pis_want_progress; then
 else
   tail -n +1 --pid="$pid" -f "$log" >&2
 fi
-wait "$pid" 2>/dev/null || true
+ended=0
+wait "$pid" 2>/dev/null || ended=$?
 pid=""
 wall=$(($(date +%s) - started))
 
 if [[ ! -s $result ]]; then
+  why=$(pis_stopped "$ended" "$started" "$timeout")
+  if [[ -n $why ]]; then
+    [[ -z $batch_job ]] || echo "$why" >"$batch_job.error"
+    pis_result bad "Not stacked: $why"
+    echo "error: $why. WBPP's log is in $output/logs." >&2
+    exit 3
+  fi
   echo "error: no result from PixInsight; the end of its output ($log is removed on exit):" >&2
   tail -n 40 "$log" >&2
   exit 3

@@ -372,6 +372,16 @@ check "batch: an old batch file" 1 "put it together again" -- run_batch c
 check "batch: no saved batch of that name" 1 "no saved batch nope" -- env PIS_CONFIG="$work/none/config" "$batch" -n nope
 check "sharpen.js: settings for made images" 0 "all settings given" -- node "$here/sharpen-tests.js"
 check "noise.js: settings for made images" 0 "all settings chosen" -- node "$here/noise-tests.js"
+check "wbpp: memory for ImageIntegration" 0 "all limits right" -- node "$here/memory-tests.js"
+stopped() {  # stopped JOURNAL_LINE CODE: pis_stopped with that line in the journal
+  bash -c '. "$1/../lib/pi-common.sh"; journalctl() { echo "$line"; }; line=$2; echo "<$(pis_stopped "$3" 0 900)>"' _ "$here" "$@"
+}
+check "stopped PixInsight: out of memory"  0 "^<the computer ran out of memory" \
+  -- stopped 'sending SIGTERM to process 1 uid 1000 "PixInsight": oom_score 1189' 143
+check "stopped PixInsight: something else" 0 "^<PixInsight was stopped from outside" \
+  -- stopped 'sending SIGTERM to process 1 uid 1000 "firefox": oom_score 1189' 143
+check "stopped PixInsight: time limit"     0 "still working after 900 s" -- stopped "" 124
+check "PixInsight that ended by itself"    0 "^<>$" -- stopped "" 1
 check "wbpp: bad PI_DUO_BANDWIDTH"      1 "PI_DUO_BANDWIDTH: two bandwidths" \
   -- env PI_DUO_BANDWIDTH=15 "$wb" -n --gradient
 # Needs MARS and Gaia databases with spectra, chosen in the usual PixInsight.

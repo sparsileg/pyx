@@ -132,6 +132,39 @@ OperationQueue.prototype.executeTask = function (index) {
    executeTask.call(this, index);
 };
 
+// The memory ImageIntegration may use. WBPP lets it take 75% of what is available, beside what
+// PixInsight already holds and the images it makes, and a large set of frames then uses up the
+// computer's. Here it leaves some free: a tenth of all memory, where Linux systems start to stop
+// programs, and 6 GiB for the rest. With less memory it works in smaller pieces, to the same result.
+// It is set between WBPP's look in its execution cache, whose key has WBPP's own limit in it, and the
+// run: WBPP calls flushProcessContainer() there, but doesn't hand it the instance.
+function integrationMemoryLimit(meminfo) {
+   var kb = function (name) { return Number((new RegExp("^" + name + ":\\s*(\\d+)", "m").exec(meminfo) || [])[1]); };
+   var available = kb("MemAvailable"), reserve = kb("MemTotal") / 10 + 6 * 1024 * 1024;
+   if (!(available > 0 && reserve > 0)) return 0.75;   // not known: as WBPP has it
+   return Math.max(0.1, Math.min(0.75, Math.floor(100 * (available - reserve) / available) / 100));
+}
+var nextIntegration = null;
+ImageIntegration = new Proxy(ImageIntegration, {
+   construct: function (Original, args) { return nextIntegration = new Original(...args); }
+});
+function limitIntegrationMemory() {
+   var pipeline = engine.pipelineManager, flush = pipeline.flushProcessContainer;
+   pipeline.flushProcessContainer = function () {
+      if (nextIntegration) {
+         try {
+            var limit = integrationMemoryLimit(File.readTextFile("/proc/meminfo"));
+            nextIntegration.autoMemoryLimit = limit;
+            console.noteln("* ImageIntegration may use " + Math.round(100 * limit) + "% of the available memory");
+         } catch (e) {
+            console.warningln("** Warning: ImageIntegration's memory limit is WBPP's own: " + e);
+         }
+         nextIntegration = null;
+      }
+      return flush.apply(this, arguments);
+   };
+}
+
 // The light groups WBPP integrates.
 function lightGroups() {
    return engine.groupsManager.groupsForMode(BPP.GroupingMode.POST).filter(function (g) {
@@ -205,6 +238,7 @@ parseFileParameters = function (engine) {
       CFG.keywords.forEach(function (k) { engine.keywords.add(k, BPP.KeywordMode.PRE); });
 
       if (CFG.gradient) setUpGradientCorrection(engine);
+      limitIntegrationMemory();
 
       engine.groupsManager.clear();   // only our files, whatever was loaded before
       loaded = { ok: true, added: 0, failed: [], groups: [] };

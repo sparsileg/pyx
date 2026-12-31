@@ -7,6 +7,9 @@ They drive PixInsight from the command line: a bash wrapper generates a PixInsig
 running, so you can watch it work in the Process Console, or to a **hidden (headless) instance**
 if not.
 
+**[The user's guide](docs/users-guide.md)** says what each step does, what it assumes about your images, how it
+finds its settings, and what to do when something goes wrong.
+
 ## Tools
 
 | Tool | What it does |
@@ -82,110 +85,52 @@ not the ASIAIR's default `IC 410`); a misnamed target is refused with a reminder
 It warns when no frame has come for 15 minutes (`--idle`). Renaming and
 moving the ASIAIR's folder to its archive folder after the session (`--finish`) is not done yet.
 
-### pi-wbpp.sh --gradient
+### pi-wbpp.sh
 
 ```
-pi-wbpp.sh --gradient -n     # the groups, and how each one's gradients would be corrected
-pi-wbpp.sh --gradient        # in pyx: the Gradient correction checkbox
+pi-wbpp.sh -n                        # the groups and the time estimate; nothing is run
+pi-wbpp.sh --gradient                # correct each group's gradients with the MARS sky survey
+pi-wbpp.sh --drizzle none            # or 1, or 2 (the default)
+pi-wbpp.sh --to-project              # add the masters to the PixInsight project
+pi-wbpp.sh --to-project --correct    # and run ImageSolver, BXT (correct only) and SPFC on them (not in pyx)
 ```
 
-WBPP (3.4.0 and later) can take the gradients out of a group's local normalization reference by
-comparing it with the MARS sky survey (MultiscaleGradientCorrection); normalizing the frames to
-that reference takes the gradients out of them too. It's off unless asked for. Each group gets
-the channels that suit its filter: Ha and OIII for the dual-band ones (`duo`), with the
-bandwidths in `PI_DUO_BANDWIDTH`, and red, green and blue for the others. WBPP's own window has
-one dual-band setting for the whole run; here a project with both kinds of filter takes one run.
+What it changes from WBPP's defaults, and what each option needs, is in the guide:
+[Run WBPP](docs/users-guide.md#run-wbpp). `--gradient` needs WBPP 3.4.0 or later. WBPP's own window has one
+dual-band setting for the whole run; here a project with both kinds of filter takes one run, with the
+dual-band filters' bandwidths from `PI_DUO_BANDWIDTH`. If `--correct` fails on an image, that image is added without the corrections, and `pi-mgc.sh`
+can be run on it later. `--to-project` doesn't go with `--gui`.
 
-It needs a MARS database that covers the target and a Gaia database with spectra, both chosen
-in the usual PixInsight, and at least 3 frames in the group. The run stops at the start when a
-database is missing. If a group's correction fails later on, WBPP finishes without it, and the
-script says which group and why and exits with code 2.
+WBPP lets ImageIntegration take 75% of the available memory. `pi-wbpp.sh` lowers that when it would leave
+less free than a tenth of all memory and 6 GiB; the integration then works in smaller pieces. See
+[PixInsight ran out of memory](docs/users-guide.md#pixinsight-ran-out-of-memory).
 
-### pi-wbpp.sh --drizzle
+### The project scripts
 
-`--drizzle 2` (the default), `1` or `none` sets the drizzle scale for every light group; with
-`none`, WBPP makes only the normal masters. The drop shrink is always 1.0 with a Square kernel.
-The time estimate learns each choice separately.
+`pi-mgc.sh`, `pi-sharpen.sh`, `pi-denoise.sh`, `pi-stars.sh` and `pi-batch.sh` work on images inside a PixInsight
+project. Choose the project once, with the **Project** button at the top of pyx's page (or `PI_PROJECT`, see
+[`config.example`](config.example)); after that the commands name only an image, by its identifier in
+PixInsight's view list. **Close the project in PixInsight first**: the script replaces it with a new copy when
+all went well, and saving the old one afterwards would undo that.
 
-### pi-wbpp.sh --to-project
-
-```
-pi-wbpp.sh --to-project              # in pyx: Add masters to the project
-pi-wbpp.sh --to-project --correct    # and ImageSolver, BXT (correct only) and SPFC on them (not in pyx)
-```
-
-When WBPP is done, each filter's autocropped master from that run goes in the PixInsight project
-chosen in pyx (`PI_PROJECT`; see [`config.example`](config.example)): the drizzled one, or the one
-that isn't when there is no drizzled one. The master is opened, cloned and closed, and the clone is
-named after its filter: `duo`, `ircut`. If the project has an image of that name already, it stays
-as it is and the new one is `duo1`. The project then has its own copy, with the master's history,
-header data and astrometric solution, and doesn't need the results folder.
-
-`--correct` runs what `pi-mgc.sh` runs, up to SPFC, on each image added, with narrowband SPFC for the
-dual-band filters (`PI_DUO_BANDWIDTH`) and broadband for the others. If a step fails on an image,
-that image is added without any of the corrections, the job says so, and `pi-mgc.sh` can be run
-on it later.
-
-Close the project in PixInsight first. It's saved as a new copy, which replaces the old one only
-when that worked; whatever happens, WBPP's results are kept. It doesn't go with `--gui`.
-
-### pi-mgc.sh
-
-The project scripts work inside a PixInsight project. Choose the project once, with the
-**Project** button at the top of pyx's page (or `PI_PROJECT`, see `config.example`); after
-that the commands name only an image, by its identifier in PixInsight's view list:
+How each one works and finds its settings is in the guide:
+[what they share](docs/users-guide.md#what-all-the-image-steps-share),
+[gradient and color correction](docs/users-guide.md#gradient-and-color-correction),
+[sharpening](docs/users-guide.md#sharpening), [noise reduction](docs/users-guide.md#noise-reduction),
+[star removal](docs/users-guide.md#star-removal) and [batches](docs/users-guide.md#batches).
 
 ```
 pi-mgc.sh MasterLight_ircut                  # ImageSolver, BXT (correct only), SPFC, MGC, then SPCC, broadband
 pi-mgc.sh --narrowband MasterLight_duo       # SPFC, MGC and SPCC for a dual-band filter (Ha and OIII)
 pi-mgc.sh ircut:broad duo:dual:15,35         # two images, each with what it is (and its filter's bandwidths)
+pi-mgc.sh --ha-removal duo                   # narrowband, and Ha removal between BXT and SPFC
+pi-mgc.sh --ha-removal --ha-strength 90 duo  # 90% of the weights it finds, instead of choosing
 pi-mgc.sh --no-solve --no-spfc --no-mgc --no-spcc MasterLight_ircut   # BXT only
 pi-mgc.sh --no-solve --no-bxt --no-spfc --no-spcc MasterLight_ircut   # MGC only, on an image SPFC has calibrated
 ```
 
-A hidden PixInsight loads the project, runs the steps and saves it as a new copy beside it; only
-if every step worked does the copy take the project's place, so a failure leaves the project as
-it was. Close the project in PixInsight first (saving it there afterwards would undo this). ImageSolver
-solves the image afresh, starting from the solution or header it has; SPFC needs that (or, with
-`--no-solve`, the one WBPP gave the master). Both use the Gaia databases set up in the
-usual PixInsight. Broadband SPFC uses PixInsight's default filters, the Sony colour sensor
-curves with a UV/IR-cut filter. Narrowband SPFC takes the filter's bandwidths from
-`PI_DUO_BANDWIDTH`, Ha then OIII (`"15 35"`); `--bandwidth` gives others, two in the same order or
-one for both.
-
-```
-pi-mgc.sh --ha-removal duo     # narrowband SPFC, and Ha removal, between BXT and SPFC
-```
-
-`--ha-removal` takes out the Ha that reaches green and blue through a dual-band filter, and the Hβ
-that looks the same: `G - (R - med(R))*weight`, and the same for blue. It measures the weights on
-the image itself, which must be linear, in many small areas of nebula, and prints them with how far
-the areas agree. It then picks how much of each to apply, for green and blue apart: from 100% down
-to 60% in steps of 5, the most that leaves no dark hole in bright nebula. It prints its choice and
-the dark spots in faint nebula that it ignored. If 60% still leaves a hole
-it applies that and warns. A star so red that this would leave it darker than the sky keeps its own
-light: around it, `R` counts only up to the level of the nebula there. PixelMath applies the result, so the image's history has the formula. Where OIII
-follows the Ha everywhere, the two can't be told apart and the weights come out high;
-`--ha-strength 90` applies 90% of both instead of choosing. Without a clear answer it stops and the project stays as it
-was. Run it before SPFC, not after: it changes the stars' colours, which SPFC measures.
-
-MGC compares the image with the MARS sky survey, using the MARS files chosen in the usual
-PixInsight, and finds its scale factors itself. It needs SPFC's flux calibration: with `--no-spfc`
-the image must have one already, else nothing is changed. It prints each channel's scale factor and
-its correlation with MARS, and MGC's own warnings.
-`--scale` is the gradient scale in pixels (default 1024): less follows finer gradients, but can take
-out real nebulosity.
-
-SPCC, the last step, calibrates the colours on the stars. Its background reference is a 50 x 50 pixel
-patch of dark sky with few stars, which the script finds; it prints where, the patch's levels before
-and after, and the colour factors. The white reference is Average Spiral Galaxy, or Photon Flux with
-`--narrowband`, and the filters are SPFC's. The image then gets a linked stretch on screen; its data
-stay linear. `--no-spcc` leaves both out. An image that isn't in colour is left as it is.
-
-### pi-sharpen.sh
-
-Sharpens an image with BlurXTerminator, with settings found for that image. Run it on the linear image
-with its stars in, after `pi-mgc.sh` and before noise reduction, star removal and the stretch:
+A dual-band filter's bandwidths come from `PI_DUO_BANDWIDTH`, Ha then OIII (`"15 35"`); `--bandwidth` gives
+others, two in the same order or one for both. `--scale` is MGC's gradient scale in pixels (default 1024).
 
 ```
 pi-sharpen.sh ircut                    # find the settings, sharpen with them, save the project
@@ -195,82 +140,22 @@ pi-sharpen.sh --stars 0.5 ircut        # this Sharpen Stars; the other two are f
 pi-sharpen.sh --object cluster M37     # a star cluster: Sharpen Stars 0.25 at most
 ```
 
-It runs BlurXTerminator on copies of the image in memory, one setting changed at a time, and measures
-each result. Adjust Star Halos goes down from 0 while each step of 0.1 takes out at least 1% of the
-light around the bright stars. Sharpen Stars is the most that leaves the stars no smaller than
-`--min-star` (their FWHM: 1.4, 1.5, 1.8 or 2.0 pixels; default 1.5). Sharpen Nonstellar goes up from
-0.3 while each step adds at least a tenth to the nebula detail. A trial that makes a dark ring around
-a star, in any channel, deeper than 1.5 times the sky's noise, or raises that noise by over 5%, is rejected. If nothing passes, the project
-stays as it was.
-
-It prints every trial with its figures and why it was passed over. The image's history gets one
-BlurXTerminator step, with the chosen settings. `--stars`, `--halos` and `--nebula` give a setting
-yourself. It takes about ten trials: some three minutes for a 2900 x 2850 colour image on an RTX 3050.
-
-It stops on an image that looks stretched or that BlurXTerminator has sharpened already (correct
-only doesn't count). The limits were set on two images of one nebula, so look at the result on other kinds of
-target, star clusters above all.
-
-The trials copy only the image. Saving is another matter: PixInsight can save only a whole project, so,
-as with `pi-mgc.sh`, the project is saved as a new copy that then replaces the old one, and its drive needs
-the room. `--report-only` saves nothing and needs none.
-
-### pi-denoise.sh
-
-Run it after sharpening, on the linear image with its stars in:
-
 ```
 pi-denoise.sh ircut                        # find the settings, run NoiseXTerminator with them, save the project
 pi-denoise.sh --strength gentle ircut      # keep more of the faint light; or strong, for less noise
 pi-denoise.sh --report-only ircut          # only find and print them; nothing is saved
 ```
 
-Noise reduction can't tell the faintest stars and nebula from noise, so it dims them too. The script adds
-made-up ones of known brightness to a copy of the image in memory, in empty places, and compares what
-NoiseXTerminator leaves of them. It takes the most Denoise Intensity, and the most Denoise Color, that
-leave at least 75% of the light of faint stars and gray nebula and 65% of faint red nebula's (85% and 75% with
-`gentle`, 65% and 55% with `strong`). It prints every trial with its figures. `--intensity` and `--color` give
-a setting yourself.
-
-### pi-stars.sh
-
 ```
 pi-stars.sh ircut duo        # adds ircut_starless, ircut_stars, duo_starless and duo_stars
 pi-stars.sh --replace duo    # takes the stars out of duo itself, and adds duo_stars
 ```
 
-The image itself stays as it is, unless you give `--replace` (**Replace the image with its starless version** on
-pyx's page): then it becomes the starless image, under its own name, and its history goes on in that one image. In
-a batch, the later steps then work on the image itself, as there is no `_starless` one. On a linear image the two new ones add up to it again; on a stretched one
-the stars are unscreened instead. The script looks at the 60 brightest stars and says which left a glow in
-the starless image, for you to touch up.
-
-### pi-batch.sh
-
-A batch is a list of steps, each one of these processes on one image, with its settings. The steps run exactly as
-listed, from top to bottom, and the project is opened and saved once for all of them. Put one together on pyx's
-page: under **Target**, at the top, tick an image and say what it is; then set up a process and press **Add to
-batch**. Then tick the other image, or set up the next process, and so on. (With two images ticked, a step is
-added for each.) What is ticked later doesn't change the steps already there. The batch's
-own form reorders, edits, switches off and removes steps, and saves the batch by name:
-
 ```
-pi-batch.sh "My usual"
+pi-batch.sh "My usual"       # a batch put together and saved on pyx's page
 ```
 
-**Run WBPP** can be the first step: set it up, and press **Add to batch** there. The images it will make are worked
-out from the frames' filters (`duo`, `ircut`) and are listed under **Target** at once, so the steps for them can be
-added before they exist. In the batch, pyx runs WBPP, and then opens the project once, to add the masters and
-do the other steps. The batch doesn't start when the project already has an image of one of those names (outside a
-batch the new one would be `duo1`), so that no step works on an old image by mistake. If a filter gets no
-master, the steps on that image are left out. **Reject Subframes** is not a step: run it first, and look at its list.
-
-A step can also work on an image that an earlier one makes, such as `duo_starless`: it is listed under **Target**
-as soon as the step that makes it is in the batch. Nothing is run unless every image the batch names is there. A
-setting left automatic is worked out from the image; one that is given is used as it is. If a step fails, the
-later steps on that image are left out, and the others go on. `pi-batch.sh --help` has the file format.
-
-The processes that work on images are JavaScript modules in `pjsr/process/`. They and the stacking step are
+`pi-batch.sh --help` has the batch file's format. The processes that work on images are JavaScript modules in `pjsr/process/`. They and the stacking step are
 listed with their settings in `pjsr/processes.json`; a script such as `pi-sharpen.sh` runs a batch of one. The tools they can use (now
 BlurXTerminator, NoiseXTerminator and StarXTerminator) are in `pjsr/engines.js`, and `--engine` chooses one.
 
@@ -436,6 +321,7 @@ Run `pi-make-master.sh --help` for all options.
 
 ## Documentation
 
+- [User's guide](docs/users-guide.md): the page in brief, each step in detail, and problems and what to do.
 - [Choosing a pixel-rejection algorithm for calibration masters](docs/rejection-algorithm-analysis.md):
   a split-half comparison of no rejection, Winsorized sigma clipping, linear fit clipping and
   Generalized ESD on 60 real dark-flat subs.
