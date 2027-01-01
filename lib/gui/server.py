@@ -102,6 +102,7 @@ class Job:
         self.started, self.ended = time.time(), None
         self.status, self.exit = "running", None
         self.progress = None
+        self.steps = []     # {n, text, state, started, ended}: waiting, running, ok, failed, stopped or left
         self.results, self.last_error = [], None
         self.lines, self.base, self.partial = [], 0, ""
         self.stops = 0
@@ -109,7 +110,7 @@ class Job:
         os.makedirs(JOBLOGS, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self.started))
         self.log_path = os.path.join(JOBLOGS, f"{stamp}-{jid}-{script['name']}.log")
-        self.log = open(self.log_path, "w", encoding="utf-8")
+        self.log = open(self.log_path, "w", encoding="utf-8", buffering=1)   # each line at once
         self.log.write(f"$ {self.cmd}\n# in {cwd}\n")
         if env and env.get("PI_PROJECT"):
             self.log.write(f"# PixInsight project {env['PI_PROJECT']}\n")
@@ -127,6 +128,8 @@ class Job:
                 self.progress = {"pct": min(100, int(parts[1])),
                                  "label": parts[2] if len(parts) > 2 else ""}
                 return
+        if line.startswith(("@steps ", "@step ")) and self._step(line):
+            return
         if line.startswith("@result "):
             # "@result LEVEL TEXT": the outcome for the card (pis_result in lib/pi-common.sh)
             parts = line.split(" ", 2)
@@ -142,6 +145,29 @@ class Job:
             drop = len(self.lines) - MAX_LINES
             del self.lines[:drop]
             self.base += drop
+
+    def _step(self, line):
+        """Take in "@steps JSON", the job's list of steps, or "@step N STATE"; False when it is neither."""
+        what, rest = line.split(" ", 1)
+        try:
+            if what == "@steps":
+                self.steps = [{"n": int(s["n"]), "text": str(s["text"]), "state": "waiting", "started": None,
+                               "ended": None} for s in json.loads(rest)]
+                return True
+            n, state = rest.split()
+            n = int(n)
+        except (ValueError, TypeError, KeyError):
+            return False
+        if state not in ("running", "ok", "failed", "left"):
+            return False
+        for s in self.steps:
+            if s["n"] == n:
+                s["state"] = state
+                if state == "running":
+                    s["started"] = time.time()
+                elif s["started"]:
+                    s["ended"] = time.time()
+        return True
 
     def _read(self):
         dec = codecs.getincrementaldecoder("utf-8")("replace")
@@ -166,6 +192,11 @@ class Job:
                 self.status = "stopped"
             else:
                 self.status = "ok" if code == 0 else "failed"
+            for s in self.steps:   # where a job that was stopped, or broke off, had got to
+                if s["state"] == "running":
+                    s["state"], s["ended"] = "stopped" if self.stops else "failed", self.ended
+                elif s["state"] == "waiting":
+                    s["state"] = "left"
             if self.status == "ok" and self.progress:
                 # A finished job is all done, whatever the script's estimate had reached.
                 self.progress = {"pct": 100, "label": "finished"}
@@ -189,7 +220,7 @@ class Job:
         return {"id": self.id, "script": self.script["name"], "cmd": self.cmd, "cwd": self.cwd,
                 "project": self.project, "started": self.started, "ended": self.ended,
                 "status": self.status, "exit": self.exit, "meaning": meaning,
-                "progress": self.progress, "lines": self.base + len(self.lines),
+                "progress": self.progress, "steps": self.steps, "lines": self.base + len(self.lines),
                 "tail": self.tail(),
                 "results": self.outcome(),
                 "stops": self.stops, "log": self.log_path}

@@ -13,7 +13,9 @@
 //                                         PixInsight's; object: "nebula", "galaxy" or "cluster". A step
 //                                         without a target is run on each added image;
 //                                         makes: the names of the images it adds, if any
-//     runBy, resultPath, progressPath }
+//     count, runBy, resultPath, progressPath }
+//                                         position, of count: a step's place in the list the run shows (absent: no
+//                                         list). What happens goes in progressPath + ".events", see note()
 //
 // A process is an entry of PROCESSES, under its name in processes.json, which has its title and its
 // settings with their defaults, limits and command-line options:
@@ -47,6 +49,32 @@ function progress(percent, label) {
    f.createForWriting(CFG.progressPath);
    f.outTextLn(Math.round(percent) + " " + label);
    f.close();
+}
+
+// Tell of something that happened, for the log and for the list of steps on pyx's job card: the wrapper passes
+// on each new line of this file (pis_relay_events in lib/pi-common.sh). The file is written anew each time, always
+// with the same lines first, so reading it halfway only means reading the rest later.
+var events = [];
+function note() {
+   if (!CFG.progressPath) return;
+   for (var i = 0; i < arguments.length; ++i) events.push(String(arguments[i]).replace(/\s*\n\s*/g, " "));
+   var f = new File;
+   f.createForWriting(CFG.progressPath + ".events");
+   f.outTextLn(events.join("\n"));
+   f.close();
+}
+
+// Tell how a step stands: running, ok, failed or left (not run, after a failure). how: the same in words.
+function noteStep(step, state, how, why) {
+   if (!step.position) return;
+   note("@step " + step.position + " " + state,
+        (CFG.count > 1 ? "step " + step.position + " of " + CFG.count + " " : "") + how + ": " +
+        step.target.view + ": " + step.title + (why ? ": " + why : ""));
+}
+
+function spent(since) {
+   var s = Math.round((Date.now() - since) / 1000);
+   return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + s % 60 + " s";
 }
 
 function messageOf(e) { return (e && e.message) ? e.message : String(e); }
@@ -211,9 +239,22 @@ function runSteps(steps, res, at) {
    var stopped = {};   // by image: the failure its steps are left out for
    steps.forEach(function (step, n) {
       var view = step.target.view, why = stopped[view];
-      if (why) why.left.push(step.title + " on " + view);
-      else if (!runStep(step, res, function (part, label) { at(n + Math.min(1, part), view + ": " + label); }))
-         why = stopped[view] = res.failed[res.failed.length - 1];
+      if (why) {
+         why.left.push(step.title + " on " + view);
+         noteStep(step, "left", "not run");
+      } else {
+         var since = Date.now(), last = step.title;
+         noteStep(step, "running", "started");
+         if (runStep(step, res, function (part, label) {
+            at(n + Math.min(1, part), view + ": " + label);
+            if (label != last && step.position) note("  " + label);
+            last = label;
+         })) noteStep(step, "ok", "done in " + spent(since));
+         else {
+            why = stopped[view] = res.failed[res.failed.length - 1];
+            noteStep(step, "failed", "failed after " + spent(since), why.error);
+         }
+      }
       if (why) (step.makes || []).forEach(function (id) { stopped[id] = why; });
    });
 }
@@ -227,6 +268,7 @@ function main() {
    try {
       CFG.add.forEach(function (a, n) {
          at(n, "adding " + a.id + " to the project");
+         if (CFG.count) note("adding " + a.id + " to the project");
          var id = addImage(n), t = {};
          for (var k in a) t[k] = a[k];
          t.view = id;
@@ -248,6 +290,7 @@ function main() {
       if (needs.gaia) res.gaia = configureGaia();
       runSteps(steps, res, function (done, label) { at(adds + done, label); });
       progress(94, res.changed ? "saving the project" : "done");
+      if (res.changed && CFG.count) note("saving the project");
       res.ok = true;
    } catch (e) {
       res.error = messageOf(e);

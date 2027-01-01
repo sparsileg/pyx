@@ -270,8 +270,11 @@ pis_process() {
 
   batch plan "$tmp/job.json" run
   if ((${#stack[@]})); then
+    pis_event "@step 1 running"
+    pis_event "step 1 started: stacking"
     pis_stack_step "$tmp/job.json" "${stack[@]}" || code=$?
     ((code != 1 && code != 130)) || pis_stack_refused "$tmp/job.json" "$code"
+    pis_event "step 1 ended: stacking"
     read -r copies todo < <(batch stacked "$tmp/job.json" "$tmp/stacked.json" "$tmp/stacked.outcome")
     if ((todo == 0)); then
       missing="WBPP gave no master to work on"
@@ -395,6 +398,17 @@ pis_want_progress() {
 # with PI_PROGRESS=lines (pyx), as "@result LEVEL TEXT" on stderr; a terminal gets
 # nothing, so print the outcome normally as well. Python parts write the same line.
 pis_result() { pis_progress_lines && printf '@result %s %s\n' "$1" "$2" >&2; return 0; }
+# pis_event LINE — something that happened in a run, as it happens. "@step POSITION running|ok|failed|left" is for the
+# list of steps on pyx's job card only; any other line is for people, and gets the time in front.
+pis_event() {
+  pis_want_progress || return 0
+  if [[ $1 == @* ]]; then
+    if pis_progress_lines; then printf '%s\n' "$1" >&2; fi
+    return 0
+  fi
+  pis_progress_lines || printf '\r\033[K' >&2   # over the progress bar
+  printf '%(%H:%M:%S)T  %s\n' -1 "$1" >&2
+}
 # The progress meters of 7z, rsync and rclone: on a terminal only.
 pis_want_tool_progress() { ! pis_progress_lines && pis_want_progress; }
 
@@ -415,11 +429,27 @@ pis_draw_progress() {
   printf '\r\033[K\033[32m%s\033[0m %3d%%  %s %s' "$bar" "$pct" "$2" "$3" >&2
 }
 
-# Redraw from FILE ("PERCENT LABEL", written by the PJSR job) until killed or the caller is
-# gone. The spinner shows it is alive during steps that report nothing until they finish.
+# Pass on the lines of FILE after the first events_seen. A line still being written is left for the next time.
+pis_relay_events() {
+  local l n=0
+  [[ -s $1 ]] || return 0
+  while IFS= read -r l; do
+    n=$((n + 1))
+    ((n > events_seen)) || continue
+    events_seen=$n
+    pis_event "$l"
+  done <"$1"
+}
+
+# Redraw from FILE ("PERCENT LABEL", written by the PJSR job), and pass on what it tells in FILE.events, until
+# FILE.end is there or the caller is gone. The spinner shows it is alive during steps that report nothing
+# until they finish.
 pis_watch_progress() {
-  local file=$1 pct=0 label="starting PixInsight" p l spin="|/-\\" n=0
+  local file=$1 pct=0 label="starting PixInsight" p l spin="|/-\\" n=0 events_seen=0 end=false
   while kill -0 $$ 2>/dev/null; do
+    [[ ! -e $file.end ]] || end=true   # before reading, so that the last lines are read too
+    pis_relay_events "$file.events"
+    ! $end || return 0
     if [[ -s $file ]] && read -r p l <"$file" && [[ $p =~ ^[0-9]+$ ]]; then pct=$p label=$l; fi
     pis_draw_progress "$pct" "$label" "${spin:n++%4:1}"
     sleep 0.2
@@ -462,12 +492,13 @@ pis_run_pjsr() {
   local watcher="" code=0
   if [[ -n ${6:-} ]] && pis_want_progress; then
     [[ -n $4 ]] && echo "Sending job to the open PixInsight (slot $4)." >&2
+    rm -f "$6.end" "$6.events"
     pis_watch_progress "$6" &
     watcher=$!
   fi
   pis_run_job "$@" || code=$?
   if [[ -n $watcher ]]; then
-    kill "$watcher" 2>/dev/null || true
+    : >"$6.end" || kill "$watcher" 2>/dev/null || true
     wait "$watcher" 2>/dev/null || true
     if pis_progress_lines; then ((code != 0)) || pis_draw_progress 100 "finished" ""
     elif ((code == 0)); then pis_draw_progress 100 "finished" ""; echo >&2

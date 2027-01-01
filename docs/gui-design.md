@@ -254,6 +254,12 @@ scripts would draw nothing.
 the progress helpers write plain lines such as `@progress 42 integrating` to stderr instead of
 drawing a bar. The GUI turns those lines into its bar and leaves them out of the shown output.
 
+A run with a list of steps writes that list as `@steps JSON`, and `@step N running|ok|failed|left` as each
+one starts and ends. The job card and the Full log window show them, with the time each took. The same
+moments, and what a step is doing (each sharpening trial, for example), are in the log as ordinary lines
+with the time in front. PixInsight's part writes them to a file beside its progress file, and the script
+passes them on (`note` in `pjsr/core.js`, `pis_event` in `lib/pi-common.sh`).
+
 Scripts that report no progress get a "running" spinner and the line they're writing. Nothing else changes
 in how the scripts behave.
 

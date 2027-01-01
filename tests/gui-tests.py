@@ -374,6 +374,28 @@ def progress(work):
                        env=dict(os.environ, PI_PROGRESS="lines"), capture_output=True, text=True)
     check("PI_PROGRESS=lines", r.stderr.splitlines() == ["@progress 5 a b", "@progress 7 c"]
           and "tool" not in r.stdout, r.stderr)
+    # What PixInsight's part tells, passed on as it comes, each line once, also when the file is cut short for a moment.
+    f = os.path.join(work, "p")
+    r = subprocess.run(["bash", "-c", f'source "{lib}"; events_seen=0; f=$1.events; printf "@step 1 running\\nstep 1" >"$f"; '
+                        'pis_relay_events "$f"; : >"$f"; pis_relay_events "$f"; printf "@step 1 running\\nstep 1 started\\n" >"$f"; '
+                        'pis_relay_events "$f"; pis_run_job() { echo "@step 1 ok" >"$f"; }; pis_run_pjsr a b 1 "" c "$1"', "-", f],
+                       env=dict(os.environ, PI_PROGRESS="lines"), capture_output=True, text=True, timeout=30)
+    got = [x for x in r.stderr.splitlines() if not x.startswith("@progress")]
+    check("a run's steps passed on", len(got) == 3 and got[0] == "@step 1 running" and got[1][8:] == "  step 1 started"
+          and got[2] == "@step 1 ok", r.stderr)
+
+
+def job_steps():
+    """The steps on a job's card, from the lines a script writes."""
+    sys.path.insert(0, os.path.join(ROOT, "lib", "gui"))
+    import server as gui
+    job = gui.Job.__new__(gui.Job)
+    job.steps, job.lines, job.last_error, job.log = [], [], None, open(os.devnull, "w")
+    for line in ['@steps [{"n": 1, "text": "duo: Halo removal"}, {"n": 2, "text": "duo: Sharpening"}]', "@step 1 running",
+                 "@step 1 ok", "@step 2 running", "@step 2 odd"]:
+        job._add(line)
+    check("a job's steps", [s["state"] for s in job.steps] == ["ok", "running"] and job.steps[0]["ended"]
+          and job.steps[1]["ended"] is None and job.lines == ["@step 2 odd"], job.steps)
 
 
 if __name__ == "__main__":
@@ -381,5 +403,6 @@ if __name__ == "__main__":
     os.makedirs(work, exist_ok=True)
     parsing(work)
     progress(work)
+    job_steps()
     server(work)
     sys.exit(1 if failed else 0)

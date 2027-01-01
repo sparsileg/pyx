@@ -448,7 +448,11 @@ def job_of(process, args):
             raise Problem("the batch has no steps that are on")
     steps = [{"number": n, "process": p, "title": PROCESSES[p]["title"], "target": t, "settings": complete(p, s),
               "makes": makes(p, t["view"], s)} for n, p, s, t in todo]
+    # Their places among the steps that are run; "number" counts the batch's steps that are off too.
+    for n, s in enumerate([stack] * bool(stack) + steps, 1):
+        s["position"] = n
     return {"add": [], "steps": steps, "stack": stack, "name": name, "batch": not process, "dry": common["dry"],
+            "count": len(steps) + bool(stack),
             "timeout": common["timeout"] or sum(PROCESSES[s["process"]]["timeout"] for s in steps + [stack] * bool(stack)),
             "copies": sum(copies(s) for s in steps) + len(stack["images"] if stack else [])}
 
@@ -519,15 +523,23 @@ def plan_lines(job, dry):
     does, after = "Would run" if dry else "Running", "then save the project" if job["copies"] else ""
     if job["batch"]:
         first = job.get("stack")
-        rows = [f"  {first['number']}. {first['title']} on {first['folder']}: {describe_stack(first['settings'])}; "
+        rows = [f"  {first['position']}. {first['title']} on {first['folder']}: {describe_stack(first['settings'])}; "
                 f"adds {words(first['images'])} to the project."] if first else []
         return [f"{does}, in this order{', ' + after if after else ''}:"] + rows + [
-            f"  {s['number']}. {s['target']['view']}: {s['title']}: {describe(s, s['target'])}." for s in job["steps"]]
+            f"  {s['position']}. {s['target']['view']}: {s['title']}: {describe(s, s['target'])}." for s in job["steps"]]
     rows = {}
     for s in job["steps"]:
         title = "" if s["process"] == "gradient-color" else s["title"] + ": "
         rows.setdefault(title + describe(s, s["target"]), []).append(s["target"]["view"])
     return [f"{does} on {', '.join(views)}: {plan}{'; ' + after if after else ''}." for plan, views in rows.items()]
+
+
+def card_steps(job):
+    """The steps for the list on pyx's job card, which "@step POSITION STATE" lines then bring up to date."""
+    first = job.get("stack")
+    rows = [(first, f"{first['title']} on {os.path.basename(first['folder'].rstrip('/'))}")] if first else []
+    rows += [(s, f"{s['target']['view']}: {s['title']}") for s in job["steps"]]
+    return [{"n": s["position"], "text": text} for s, text in rows]
 
 
 # --- what a job did -----------------------------------------------------------
@@ -662,7 +674,7 @@ def main(args):
     is no such step); stack-check FILE LOADED: what is wrong with the images WBPP is about to make; stacked FILE
     MASTERS OUTCOME: put its masters in the job and take out the steps that can't be run, "copies steps left"."""
     sys.stdout.reconfigure(line_buffering=True)   # in order with what goes to stderr
-    what = args[0]
+    what, for_page = args[0], os.environ.get("PI_PROGRESS") == "lines"
     if what == "job":
         try:
             job = job_of(None if args[1] == "batch" else args[1], args[3:])
@@ -677,7 +689,10 @@ def main(args):
     elif what == "missing":
         print(missing_image(load(args[1]), sys.stdin.read().split()))
     elif what == "plan":
-        print("\n".join(plan_lines(load(args[1]), args[2] == "dry")))
+        job = load(args[1])
+        print("\n".join(plan_lines(job, args[2] == "dry")))
+        if args[2] != "dry" and for_page:
+            print("@steps " + json.dumps(card_steps(job)))
     elif what == "report":
         return 0 if report(load(args[1])) else 1
     elif what == "stack":
@@ -695,6 +710,12 @@ def main(args):
         stacked(job, add, level, text)
         with open(args[1], "w") as f:
             json.dump(job, f)
+        if for_page:
+            kept = {s["position"] for s in job["steps"]}
+            print(f"@step 1 {'failed' if level == 'bad' else 'ok'}", file=sys.stderr)
+            for n in range(2, job["count"] + 1):
+                if n not in kept:
+                    print(f"@step {n} left", file=sys.stderr)
         for x in job["left"]:
             print(f"not run, as its image wasn't made: {x}", file=sys.stderr)
         print(job["copies"], len(add) + len(job["steps"]))

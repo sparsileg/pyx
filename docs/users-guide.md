@@ -35,7 +35,9 @@ Run `pyx` to open the page in your browser. From top to bottom:
   change it.
 - **The form**, on the left, has the chosen step's own settings, and under them the command that
   will run. **Run** starts it now; **Add to batch** saves it for later.
-- **The jobs**, on the right, have a tab each, with progress, results and log. **Again** puts a job's
+- **The jobs**, on the right, have a tab each, with progress, results and log. A batch's job lists its
+  steps: which are done, which is running and what it is doing, and which are waiting. The log says the
+  same with the time, and has each step's full report once PixInsight has finished. **Again** puts a job's
   command back in the form.
 
 ## The order of work
