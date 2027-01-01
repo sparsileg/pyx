@@ -4,22 +4,28 @@
 // which has the stars alone. Where halo removal has worked, the speckles it left
 // are smoothed in the starless image, and faint circles evened out (settings.smoothHalos). See core.js for how a process is run.
 //
-// On a linear image the stars image is the image less the starless one, so adding the two gives the
-// image back (but for places the tool made brighter, where the stars image is 0, and smoothed ones: the
-// speckles are in neither). On a stretched one the stars are unscreened, and screening gives it back.
+// The tool makes the stars image itself: the image less the starless one, or with settings.unscreen, for a
+// stretched image, the stars unscreened. Smoothed speckles are in neither image.
 
 var GLOW_STARS = 60;          // the brightest stars looked at for a glow left behind
 var GLOW_SKY = 0.05;          // a glow this high, as a part of the sky level, shows
 var GLOW_NEAR = 8, GLOW_FAR = 40;   // it is looked for between these distances, in pixels
 
-// A copy of an image's window, with its header data, astrometric solution, properties and stretch on
-// screen. A script can't copy the history: DONE_PROPERTY says what matters of it to pyx.
+// A copy of an image's window, with what copyData gives it.
 function copyWindow(w, id) {
-   var v = w.mainView, image = v.image, n = image.numberOfNominalChannels;
+   var image = w.mainView.image, n = image.numberOfNominalChannels;
    var c = new ImageWindow(image.width, image.height, n, 32, true, n == 3, id), to = c.mainView;
    to.beginProcess(UndoFlag.NoSwapFile);
    to.image.assign(image);
    to.endProcess();
+   copyData(w, c);
+   return c;
+}
+
+// Give window c the header data, astrometric solution, properties and stretch on screen of w. A script
+// can't copy the history: DONE_PROPERTY says what matters of it to pyx.
+function copyData(w, c) {
+   var v = w.mainView, to = c.mainView;
    c.keywords = w.keywords;
    if (w.hasAstrometricSolution) c.copyAstrometricSolution(w);
    v.properties.forEach(function (p) {
@@ -29,7 +35,18 @@ function copyWindow(w, id) {
    keep(to, DONE_PROPERTY, workDone(v));
    if (halosOut(v)) keep(to, HALOS_PROPERTY, halosOut(v));
    to.stf = v.stf;
-   return c;
+}
+
+// Take the stars out of window w with the tool. Returns the window of the stars image, named id, or null
+// when none was asked for.
+function takeStarsOut(engine, settings, w, id) {
+   var open = ImageWindow.windows.map(function (o) { return o.mainView.id; });
+   if (!engine.make(settings).executeOn(w.mainView)) throw new Error(engine.name + " failed");
+   if (!settings.starsImage) return null;
+   var made = ImageWindow.windows.filter(function (o) { return open.indexOf(o.mainView.id) < 0; });
+   if (made.length != 1) throw new Error(engine.name + " made no stars image");
+   if (made[0].mainView.id != id) made[0].mainView.id = id;
+   return made[0];
 }
 
 // The bright stars that left a glow: how far the starless image rises towards each one's place, just
@@ -67,30 +84,26 @@ PROCESSES["star-removal"] = {
    run: function (w, target, settings, say) {
       var t0 = Date.now(), v = w.mainView, engine = engineOf("stars", settings.engine), before = workDone(v);
       if (before.stars) throw new Error(before.stars + " has been run on this image already");
-      var stretched = looksStretched(v.image), notes = [];
+      var stretched = looksStretched(v.image), notes = [], warnings = [];
       say(0, "copying the image");
       // What needs the image with its stars is taken first: with replace, they go from the image itself.
       var original = channels(v.image);
-      var stars = settings.starsImage ? copyWindow(w, freeId(v.id + "_stars")) : null;
+      var starsName = freeId(v.id + "_stars");
       var starless = settings.replace ? w : copyWindow(w, freeId(v.id + "_starless"));
       var name = starless.mainView.id, made = settings.replace ? [] : [name];
       say(0.1, "taking the stars out");
-      if (!engine.make().executeOn(starless.mainView)) throw new Error(engine.name + " failed");
+      var stars = takeStarsOut(engine, settings, starless, starsName);
       notes.push(name + (settings.replace ? ": now without its stars; its history has the image with them" : ": the image without its stars"));
       if (stars) {
-         say(0.6, "making the stars image");
-         var P = new PixelMath, starsName = stars.mainView.id;
          made.push(starsName);
-         P.expression = stretched ? "($T - " + name + ")/(1 - " + name + ")" : "$T - " + name;
-         P.useSingleExpression = true;
-         P.createNewImage = false;
-         P.rescale = false;
-         P.truncate = true;
-         if (!P.executeOn(stars.mainView)) throw new Error("PixelMath failed");
+         copyData(w, stars);
          before.stars = engine.name;   // so that this isn't run on the stars image
          keep(stars.mainView, DONE_PROPERTY, before);
-         notes.push(starsName + ": the stars alone; to put them back: " +
-                    (stretched ? "~(~" + name + "*~" + starsName + ")" : name + " + " + starsName) + " in PixelMath");
+         notes.push(starsName + ": the stars alone, " + (settings.unscreen ? "unscreened" : "not unscreened"));
+         if (stretched && !settings.unscreen)
+            warnings.push("the image looks stretched, but Unscreen stars is off: the stars come out too dim where the background is bright");
+         if (!stretched && settings.unscreen)
+            warnings.push("Unscreen stars is on, but the image looks linear; that is fine if it is stretched and very dark");
       }
       if (settings.smoothHalos && !stretched && halosOut(v)) {
          say(0.7, "smoothing where halos were removed");
@@ -106,7 +119,7 @@ PROCESSES["star-removal"] = {
       if (!settings.replace) starless.show();
       if (stars) stars.show();
       return { changed: true, created: made, results: [{
-         name: "Star removal (" + engine.name + ")", seconds: (Date.now() - t0) / 1000, notes: notes, warnings: [],
+         name: "Star removal (" + engine.name + ")", seconds: (Date.now() - t0) / 1000, notes: notes, warnings: warnings,
          summary: (settings.replace ? ["stars taken out of the image"] : []).concat(made.length ? "added " + made.join(" and ") : []).join(", ") }] };
    }
 };

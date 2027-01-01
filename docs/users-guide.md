@@ -434,16 +434,16 @@ detail doesn't come back without undoing the step.
 alone, so you can stretch them separately.
 
 **What it assumes.** That sharpening and noise reduction are done, since both need the stars. The image can be
-linear or stretched, but the stars image is made differently for each.
+linear or stretched, but set *Unscreen stars* to match.
 
-**How it works.** There is nothing to search for, so there are no trials. The stars image is what was removed:
+**How it works.** There is nothing to search for, so there are no trials. StarXTerminator makes both images:
 
-| The image is | Stars image | To put the stars back, in PixelMath |
-|---|---|---|
-| Linear | Image minus starless | `IMAGE_starless + IMAGE_stars` |
-| Stretched | Unscreened | `~(~IMAGE_starless * ~IMAGE_stars)` |
+| The image is | Unscreen stars | Stars image | To put the stars back, in PixelMath |
+|---|---|---|---|
+| Linear | off | Image minus starless | `IMAGE_starless + IMAGE_stars` |
+| Stretched | on | Unscreened | `~(~IMAGE_starless * ~IMAGE_stars)` |
 
-The job says which applies. After you have stretched a linear pair, use the second formula to combine them.
+After you have stretched a linear pair, use the second formula to combine them.
 
 If Halo removal has worked on the image, pyx then smooths the speckles it left, in the starless image
 only. It measures how strong they are, and replaces each place by an average of what is around it, the
@@ -466,6 +466,7 @@ where it is more than 5% of the sky level, with the positions of the three stron
 |---|---|---|
 | Replace the image with its starless version | off | On to keep one image with one history, instead of adding `IMAGE_starless`. The image with its stars is still in its history. |
 | Make an image of the stars alone too | on | Off when you don't want the stars back. |
+| Unscreen stars | off | On if the image is already stretched. It is StarXTerminator's own setting of that name. On a linear image it makes almost no difference. Pyx warns when the setting doesn't seem to fit the image. |
 | Smooth the speckles where halos were removed | on | Off to keep the speckles and faint circles and treat them yourself. It does nothing on images that Halo removal hasn't changed, or that are stretched. |
 
 **What it changes.** Normally your image stays as it is, and `IMAGE_starless` and `IMAGE_stars` are added. They

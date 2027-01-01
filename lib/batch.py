@@ -512,6 +512,8 @@ def describe(step, target):
         text = engine_name(s["engine"]) + (
             ", replacing the image with its starless version" + (", and a new image of the stars" if s["starsImage"] else "") if s["replace"]
             else ", as " + ("two new images, starless and stars" if s["starsImage"] else "a new starless image"))
+        if s["starsImage"] and s["unscreen"]:
+            text += "; stars unscreened"
         if not s["smoothHalos"]:
             text += "; speckles where halos were removed left"
     return text + ("; report only" if s.get("reportOnly") else "")

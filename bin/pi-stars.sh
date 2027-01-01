@@ -15,6 +15,7 @@
 #       --replace          take the stars out of VIEW itself instead of making VIEW_starless. Its history
 #                          goes on in the one image, and the image with its stars can be had back there
 #       --no-stars-image   don't make VIEW_stars
+#       --unscreen         turn on if this image is already stretched. For a linear image, leave it off
 #       --no-smooth-halos  leave the speckles and faint circles that pi-halos.sh left where it took halos out.
 #                          Otherwise they are smoothed and evened out in the starless image; it does nothing on
 #                          images without that
@@ -22,11 +23,10 @@
 #   -n, --dry-run          check the project and the images, and say what would be done
 #   -h, --help
 #
-# Run it after pi-sharpen.sh and pi-denoise.sh, on the linear image: VIEW_starless + VIEW_stars is then the
-# image again, so the two can be stretched apart and put back together. On an image that looks stretched the
-# stars are unscreened instead, and ~(~VIEW_starless*~VIEW_stars) in PixelMath puts them back. The
-# new images have the image's header data and astrometric solution, but not its history, which stays with VIEW.
-# With --replace, read VIEW for VIEW_starless in this.
+# Run it after pi-sharpen.sh and pi-denoise.sh. StarXTerminator makes the stars image itself: the image less
+# the starless one, or with --unscreen, the stars unscreened, as its own "Unscreen stars" does. pyx warns when
+# that doesn't seem to fit the image. The new images have the image's header data and astrometric solution,
+# but not its history, which stays with VIEW. With --replace, read VIEW for VIEW_starless in this.
 # If the project has images of those names already, the new ones get a number.
 #
 # A very bright star can leave a glow in the starless image. pyx looks at the 60 brightest, and says which
@@ -48,6 +48,7 @@
 #gui option --engine default=sxt "choices=sxt:StarXTerminator" "label=Tool"
 #gui option --replace "label=Replace the image with its starless version"
 #gui option --no-stars-image invert "label=Make an image of the stars alone too"
+#gui option --unscreen needs=--no-stars-image "label=Unscreen stars"
 #gui option --no-smooth-halos invert "label=Smooth the speckles where halos were removed"
 #gui option --timeout "label=Timeout (s)"
 

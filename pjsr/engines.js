@@ -65,10 +65,11 @@ var ENGINES = {
    stars: {
       sxt: {
          name: "StarXTerminator",
-         make: function () {
+         // s: { starsImage, unscreen }. With starsImage it opens a window of its own for it.
+         make: function (s) {
             var S = new StarXTerminator;
-            S.output_stars = false;   // pyx makes the stars image itself
-            S.unscreen = false;
+            S.output_stars = !!s.starsImage;
+            S.unscreen = !!(s.starsImage && s.unscreen);
             S.overlap = 0.2;
             return S;
          },

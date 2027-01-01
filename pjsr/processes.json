@@ -78,6 +78,7 @@
       { "key": "engine", "option": "--engine", "type": "choice", "choices": ["sxt"], "default": "sxt" },
       { "key": "replace", "option": "--replace", "type": "off" },
       { "key": "starsImage", "option": "--no-stars-image", "type": "on" },
+      { "key": "unscreen", "option": "--unscreen", "type": "off", "needs": "starsImage" },
       { "key": "smoothHalos", "option": "--no-smooth-halos", "type": "on" }
     ]
   }

@@ -358,6 +358,8 @@ check "stars: new images by default" 0 "StarXTerminator, as two new images, star
   -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n duo
 check "stars: --replace without a stars image warns" 0 "warning: duo: its stars won't be saved" \
   -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n --replace --no-stars-image duo
+check "stars: --unscreen" 0 "starless and stars; stars unscreened; then save" \
+  -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n --unscreen duo
 check "stars: --no-smooth-halos" 0 "starless and stars; speckles where halos were removed left; then save" \
   -- env PI_PROJECT="$work/q.pxiproject" "$stars" -n --no-smooth-halos duo
 batch_file c 'gradient-color ircut:broad {"haRemoval":true}'
